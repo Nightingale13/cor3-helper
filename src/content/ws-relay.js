@@ -13,6 +13,7 @@ import {
     setAutoSendUsolSkipped, setAutoSendMercRetryCount, setInitialMercsReady
 } from './auto-send.js';
 import { setMarketRefreshInProgress, setAutoUpdateMarketsLastRefresh, setSeqRefreshRunning } from './auto-update-markets.js';
+import { freshMarketFailure } from '../shared/market-reachability.js';
 
 let marketWrites = Promise.resolve();
 export function waitForMarketWrites() { return marketWrites; }
@@ -219,34 +220,32 @@ export function setupWsRelay() {
                 window.postMessage({ type: 'COR3_REQUEST_USOL_MERCENARIES' }, '*');
             }, 500);
             var _usolMercHandled = false;
+            function finishUsolMercRefresh(skipped) {
+                if (_usolMercHandled) return;
+                _usolMercHandled = true;
+                window.removeEventListener('message', onUsolMercsDoneForAutoSend);
+                clearTimeout(usolMercsTimeout);
+                if (!autoSendInProgress || (getAutomationActive() && getAutomationActive().type !== 'auto-send')) return;
+                setAutoSendUsolSkipped(skipped);
+                setAutoSendAwaitingMercenaries(true);
+                window.postMessage({ type: 'COR3_CORE_MERCS_DONE' }, '*');
+            }
             function onUsolMercsDoneForAutoSend(evt) {
                 if (_usolMercHandled) return;
                 if (evt.data && evt.data.type === 'COR3_USOL_MERCS_DONE') {
-                    _usolMercHandled = true;
-                    window.removeEventListener('message', onUsolMercsDoneForAutoSend);
-                    clearTimeout(usolMercsTimeout);
-                    console.log('[COR3 Helper] Auto-send: USOL mercs refreshed, proceeding to select merc');
-                    setAutoSendAwaitingMercenaries(true);
-                    window.postMessage({ type: 'COR3_CORE_MERCS_DONE' }, '*');
+                    console.log('[COR3 Helper] Auto-send: USOL merc refresh finished, proceeding to select merc');
+                    finishUsolMercRefresh(evt.data.success === false);
                 }
                 if (evt.data && evt.data.type === 'COR3_WS_USOL_MARKET_UNREACHABLE') {
-                    _usolMercHandled = true;
-                    window.removeEventListener('message', onUsolMercsDoneForAutoSend);
-                    clearTimeout(usolMercsTimeout);
                     console.log('[COR3 Helper] Auto-send: USOL market unreachable — proceeding with CORE mercs only');
-                    setAutoSendUsolSkipped(true);
-                    setAutoSendAwaitingMercenaries(true);
-                    window.postMessage({ type: 'COR3_CORE_MERCS_DONE' }, '*');
+                    finishUsolMercRefresh(true);
                 }
             }
             window.addEventListener('message', onUsolMercsDoneForAutoSend);
             var usolMercsTimeout = setTimeout(() => {
                 if (_usolMercHandled) return;
-                _usolMercHandled = true;
-                window.removeEventListener('message', onUsolMercsDoneForAutoSend);
                 console.log('[COR3 Helper] Auto-send: USOL mercs timeout — proceeding with CORE mercs only');
-                setAutoSendAwaitingMercenaries(true);
-                window.postMessage({ type: 'COR3_CORE_MERCS_DONE' }, '*');
+                finishUsolMercRefresh(true);
             }, 30000);
             }
         }
@@ -260,7 +259,9 @@ export function setupWsRelay() {
                     _automationFinish('auto-send');
                     return;
                 }
-                chrome.storage.local.get(['mercenariesData', 'usolMercenariesData', 'mercConfigData', 'expeditionConfigData', 'usolExpeditionConfigData'], (localData) => {
+                chrome.storage.local.get(['mercenariesData', 'usolMercenariesData', 'mercConfigData', 'expeditionConfigData', 'usolExpeditionConfigData',
+                    'usolMarketAvailable', 'usolMarketReachabilityCheckedAt'], (localData) => {
+                    const usolUnavailable = _autoSendUsolSkipped || freshMarketFailure(localData.usolMarketAvailable, localData.usolMarketReachabilityCheckedAt);
                     let coreMercs = [];
                     const coreRaw = localData.mercenariesData;
                     if (coreRaw) {
@@ -277,7 +278,7 @@ export function setupWsRelay() {
                     });
                     let usolMercs = [];
                     const usolData = localData.usolMercenariesData;
-                    if (usolData && !_autoSendUsolSkipped) {
+                    if (usolData && !usolUnavailable) {
                         let raw = usolData;
                         if (raw && !Array.isArray(raw) && raw.mercenaries) usolMercs = raw.mercenaries;
                         else if (Array.isArray(raw)) usolMercs = raw;
@@ -289,7 +290,7 @@ export function setupWsRelay() {
                                 usolMercs.push(es.mercenary);
                             }
                         });
-                    } else if (_autoSendUsolSkipped) {
+                    } else if (usolUnavailable) {
                         console.log('[COR3 Helper] Auto-send: USOL mercs skipped (market unreachable)');
                     }
 
@@ -332,7 +333,7 @@ export function setupWsRelay() {
                             console.log('[COR3 Helper] Auto-choose merc: selected', available[0].callsign, '(' + available[0]._market + ') cost:', configs[available[0].id].totalCost);
                         } else {
                             console.log('[COR3 Helper] Auto-send: no fitting merc available after filtering');
-                            chrome.storage.local.set({ mercWarning: 'No fitting merc available — all mercs filtered out or unavailable.' + (_autoSendUsolSkipped ? ' (USOL market unreachable)' : '') });
+                            chrome.storage.local.set({ mercWarning: 'No fitting merc available — all mercs filtered out or unavailable.' + (usolUnavailable ? ' (USOL market unreachable)' : '') });
                             setAutoSendUsolSkipped(false);
                             setAutoSendMercRetryCount(0);
                             setAutoSendInProgress(false);

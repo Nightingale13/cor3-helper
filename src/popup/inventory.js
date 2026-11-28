@@ -1,9 +1,11 @@
 import { _h, _noData, _clearEl, _safeSetHtml } from './dom-helpers.js';
 import { getCor3Tab } from './utils.js';
+import { rememberDisclosure } from './panel-collapse.js';
 import { refreshAllTimestamps } from './timestamps.js';
 import { state } from './state.js';
 import { itemTierClass, itemTierLabel } from '../shared/item-tier.js';
 import { saveInventoryProtection, inventoryKeepMinimum, updateProtectedStash, inventoryProtectionLabel } from './inventory-protection.js';
+import { hasUnlockedDrone } from '../shared/drone-construction-protection.js';
 
 const inventoryContainer = document.getElementById('inventoryContainer');
 const inventorySectionToggle = document.getElementById('inventorySectionToggle');
@@ -12,10 +14,7 @@ const spaceInfo = document.getElementById('spaceInfo');
 const refreshInventoryBtn = document.getElementById('refreshInventoryBtn');
 const specialistTimerInfo = document.getElementById('specialistTimerInfo');
 
-inventorySectionToggle.addEventListener('click', () => {
-    inventorySectionToggle.classList.toggle('open');
-    inventorySectionBody.classList.toggle('open');
-});
+rememberDisclosure(inventorySectionToggle, inventorySectionBody);
 
 refreshInventoryBtn.addEventListener('click', () => requestAndLoadInventory());
 
@@ -349,7 +348,8 @@ export function initInventoryStorageListener() {
     chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local') return;
         if (changes.stashData) { loadInventory(); loadSpecialistTimers(); refreshAllTimestamps(); }
-        if (changes.protectedInventoryRules) loadInventory();
+        if (changes.protectedInventoryRules || changes.protectDroneConstructionItems || (changes.droneData &&
+            hasUnlockedDrone({ droneData: changes.droneData.oldValue }) !== hasUnlockedDrone({ droneData: changes.droneData.newValue }))) loadInventory();
         if (changes.specialistsData) { loadSpecialistTimers(); }
     });
 }

@@ -16,10 +16,10 @@ function abortError() {
     return new DOMException('Mail collection cancelled', 'AbortError');
 }
 
-export function waitForGameReply(type, request, signal, matches = () => true) {
+export function waitForGameReply(type, request, signal, matches = () => true, options = {}) {
     return new Promise((resolve, reject) => {
         if (signal.aborted) { reject(abortError()); return; }
-        const requestId = 'reward:' + Date.now() + ':' + (++nextRequestId);
+        const requestId = options.requestId || 'reward:' + Date.now() + ':' + (++nextRequestId);
         function cleanup() {
             clearTimeout(timer);
             window.removeEventListener('message', onMessage);
@@ -29,6 +29,7 @@ export function waitForGameReply(type, request, signal, matches = () => true) {
         function onAbort() { cleanup(); reject(abortError()); }
         function onMessage(event) {
             if (event.source !== window || (event.data?.requestId && event.data.requestId !== requestId)) return;
+            if (options.requireRequestId && event.data?.requestId !== requestId) return;
             if (event.data?.type === 'COR3_REQUEST_ERROR' && event.data.requestId === requestId) {
                 cleanup();
                 reject(Object.assign(new Error(event.data.error?.message || 'Game request was rejected.'), event.data.error));

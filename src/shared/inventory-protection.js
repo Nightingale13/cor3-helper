@@ -1,3 +1,12 @@
+import { droneConstructionRules } from './drone-construction-protection.js';
+
+// Built-in protections are derived at read time, never written into manual rules.
+export function effectiveInventoryRules(saved = {}) {
+    const rules = saved.protectedInventoryRules ?? [];
+    // Preserve unreadable rules so the seller's validation continues to block sales.
+    return Array.isArray(rules) ? [...rules, ...droneConstructionRules(saved)] : rules;
+}
+
 // Names deliberately match all copies, including newly acquired ones.
 export function inventoryName(item) {
     return String(item?.name || '').trim().toLocaleLowerCase();

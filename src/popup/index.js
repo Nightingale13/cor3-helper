@@ -14,7 +14,9 @@ import './markets-ui.js';
 import './activity-summary.js';
 import './ui-toggles.js';
 import './inventory.js';
+import './inventory-auto-seller.js';
 import './loadout.js';
+import './loadout-presets.js';
 import './mercenaries.js';
 import './archived-expeditions.js';
 import './auto-job-solver-ui.js';
@@ -25,5 +27,6 @@ import './refresh-all.js';
 import './auto-refresh.js';
 import './storage-listeners.js';
 import './automation-status.js';
+import './panel-collapse-state.js';
 
 console.log('[COR3 Helper] popup modules loaded');

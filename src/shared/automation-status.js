@@ -1,7 +1,7 @@
 import { mercenaryWarning } from './merc-status.js';
 
 const names = { 'auto-jobs': 'Auto Jobs', 'auto-send': 'Mercenary Expeditions', 'auto-drone': 'Drone automation',
-    'auto-valuable': 'Valuable Seller', 'force-maintenance': 'server maintenance',
+    'auto-valuable': 'Valuable Seller', 'inventory-auto-seller': 'Inventory Auto Seller', 'force-maintenance': 'server maintenance',
     'scheduled-market-refresh': 'the market refresh', 'manual-market-refresh': 'the market refresh',
     'auto-update-markets': 'the market refresh', 'auto-refresh-markets': 'the market refresh' };
 
@@ -77,6 +77,6 @@ export function automationStatuses(local, settings, now = Date.now()) {
     else if (queue.active === valuableType || local.valuableSearchRunning || local.valuableSellerRunning) {
         valuables = queue.pausedForUser ? { title: 'Waiting while you use the game', detail: 'The current action will continue when you finish.' }
             : current(valuableType, 'valuables');
-    } else valuables = { title: 'Idle', detail: 'Choose servers to search or valuable items to sell.' };
+    } else valuables = { title: 'Idle', detail: 'Scan servers or collect and sell all valuables.' };
     return { jobs, mercenaries, valuables };
 }

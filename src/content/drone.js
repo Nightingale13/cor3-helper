@@ -2,12 +2,12 @@
 import { isContextValid, _automationEnqueue, _automationFinish } from './helpers.js';
 import { _initialFetchDone } from './auto-send.js';
 import { droneSettings, dronePlan, isDroneRepairStateConflict, matchesRejectedDroneRepair, droneOptionsAfterUpdate, awaitingConfirmedDroneRepair } from '../shared/drone-policy.js';
-import { currentDroneDecision, isSupersededDroneEvent } from '../shared/drone-events.js';
+import { currentDroneDecision, isSupersededDroneEvent, isFinishedDroneMissionError } from '../shared/drone-events.js';
 import { decisionReady, bestDecisionOption } from '../shared/decision-policy.js';
 import { waitForGameReply, collectPendingRewardMail, noteRewardCompletion, hasRewardMailToCollect } from './expedition-mail.js';
 import { freeMailSpace } from './inventory-space.js';
 import { mergeDroneHistory, historyItems } from '../shared/drone-history.js';
-import { isDroneResponseTimeout, droneRetrySeconds, isDroneRewardCollectionError, isDroneStateRecheckError } from '../shared/drone-recovery.js';
+import { isDroneResponseTimeout, droneRetrySeconds, isDroneRewardCollectionError, isDroneStateRecheckError, isDroneRoutingError } from '../shared/drone-recovery.js';
 import { isTransientAutomationError, isInternalServerError, isServerShutdownError, isInsufficientCredits, isRateLimitError } from '../shared/automation-recovery.js';
 import { DRONE_AVAILABILITY_CHECK_MS, isDroneUnavailableError } from '../shared/drone-availability.js';
 import { reportActivity } from '../shared/activity-event.js';
@@ -84,11 +84,11 @@ export function stopAutoDrone() {
     // The cycle's finally block releases its queue slot after cancellation.
 }
 
-async function command(action, data, signal) {
+async function command(action, data, signal, guards = {}) {
     let reply;
     try {
         reply = await waitForGameReply('COR3_WS_DRONE_RESULT', {
-            type: 'COR3_DRONE_COMMAND', action, data
+            type: 'COR3_DRONE_COMMAND', action, data, ...guards
         }, signal, result => result.action === action);
     } catch (error) {
         throw Object.assign(error, { action });
@@ -107,7 +107,7 @@ function retryAfterResponseFailure(error) {
     const detail = rewardFailure ? (error.code === 'stash_full' ? 'Waiting for stash space for drone rewards' : 'Unable to collect drone rewards') :
         error.code === 'socket_unavailable' ? 'Waiting for the game connection' :
         error.code === 'request_queue_full' ? 'Game connection is busy' : isDroneResponseTimeout(error) ? 'No response' :
-            isDroneStateRecheckError(error) ? 'Waiting for updated drone state' :
+            isDroneStateRecheckError(error) || isDroneRoutingError(error) ? 'Waiting for updated drone state' :
             isInternalServerError(error) ? 'Game server error' : isServerShutdownError(error) ? 'Game server unavailable' : rateLimited ? 'Rate limited' : 'Unable to confirm drone state';
     status(detail + (rewardFailure ? '' : error.action ? ' from drone ' + error.action : ' while collecting drone rewards') +
         '. Rechecking current state in ' + seconds + ' seconds.', 'waiting', seconds, 'retry');
@@ -214,19 +214,19 @@ async function recoverStalePause(saved) {
     const message = local.droneStatus?.message;
     // Older builds persisted recoverable races, timeouts and mail failures as permanent pauses.
     if (local.droneStatus?.state !== 'paused' || (!message?.startsWith('Drone automation paused: ') && !isDroneStateRecheckError({ message }) && !isDroneUnavailableError({ message })) ||
-        (!isSupersededDroneEvent({ message }) && !isDroneRepairStateConflict({ message }) && !isDroneStateRecheckError({ message }) &&
+        (!isSupersededDroneEvent({ message }) && !isFinishedDroneMissionError({ message }) && !isDroneRepairStateConflict({ message }) && !isDroneStateRecheckError({ message }) &&
             !isDroneResponseTimeout({ message }) && !isDroneRewardCollectionError({ message }) &&
-            !isTransientAutomationError({ message: message.replace(/^Drone automation paused:\s*/, '') }) && !isDroneUnavailableError({ message }))) return saved;
+            !isTransientAutomationError({ message: message.replace(/^Drone automation paused:\s*/, '') }) && !isDroneUnavailableError({ message }) && !isDroneRoutingError({ message }))) return saved;
     const eventId = /\bEvent\s+(\S+)\s+has expired\b/i.exec(message)?.[1];
     const missionId = local.droneEvents?.[eventId]?.missionId ||
         (local.droneMissionData?.channelEvents?.some(event => event.eventId === eventId) ? local.droneMissionData.id : null);
     if (eventId && missionId) await retireDecision({ expeditionId: missionId, messageId: eventId }, 'superseded');
-    if (isDroneResponseTimeout({ message: local.droneDecisionError }) || isTransientAutomationError({ message: local.droneDecisionError }))
+    if (isDroneResponseTimeout({ message: local.droneDecisionError }) || isTransientAutomationError({ message: local.droneDecisionError }) || isDroneRoutingError({ message: local.droneDecisionError }) || isFinishedDroneMissionError({ message: local.droneDecisionError }))
         await chrome.storage.local.set({ droneDecisionError: null });
     // Re-read settings so recovery cannot turn on a drone the player just disabled.
     const latest = await chrome.storage.sync.get(['autoDrone', 'helperMode', 'decisionModifiers']);
     const latestCfg = droneSettings(latest.autoDrone);
-    if (latest.helperMode || !latestCfg.enabled || !latestCfg.paused) return latest;
+    if (latest.helperMode || !latestCfg.enabled || !latestCfg.paused || latestCfg.pauseReason === 'manual') return latest;
     await status('Checking drone status…');
     latest.autoDrone = { ...latest.autoDrone, paused: false };
     await chrome.storage.sync.set({ autoDrone: latest.autoDrone });
@@ -235,7 +235,8 @@ async function recoverStalePause(saved) {
 
 async function resolveCurrentDecision(data, signal, manual) {
     await eventWrite;
-    const local = await chrome.storage.local.get(['droneMissionData', 'droneMissionEventsUpdatedAt', 'droneEvents', 'droneRetiredEvents']);
+    const local = await chrome.storage.local.get(['droneMissionData', 'droneMissionEventsUpdatedAt', 'droneEvents', 'droneRetiredEvents', 'droneCompleted']);
+    if (local.droneCompleted?.missionId === data.activeMissionId) return;
     const decision = currentDroneDecision(data, local.droneMissionData, local.droneEvents, local.droneRetiredEvents, local.droneMissionEventsUpdatedAt);
     if (!decision || (manual && (manual.missionId !== decision.expeditionId || manual.eventId !== decision.messageId))) return;
     const saved = await chrome.storage.sync.get(['decisionModifiers', 'helperMode']);
@@ -255,14 +256,21 @@ async function resolveCurrentDecision(data, signal, manual) {
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal.addEventListener('abort', abort, { once: true });
-    const attempt = { controller, automatic: !manual, inFlight: true };
+    const attempt = { controller, automatic: !manual, inFlight: true, missionId: decision.expeditionId };
     decisionAttempts.set(key, attempt);
     try {
-        await command('resolve.event', { missionId: decision.expeditionId, eventId: decision.messageId, optionId: choice.id }, controller.signal);
+        await command('resolve.event', { missionId: decision.expeditionId, eventId: decision.messageId, optionId: choice.id }, controller.signal,
+            { missionEndsAt: local.droneMissionData?.id === decision.expeditionId ? local.droneMissionData.endTime : null,
+                eventDeadline: decision.decisionDeadline });
         attempt.confirmed = true;
         await retireDecision(decision, 'resolved');
     } catch (error) {
         if (controller.signal.aborted) throw error;
+        if (isFinishedDroneMissionError(error)) {
+            await retireDecision(decision, 'mission-ended');
+            await options(signal);
+            return;
+        }
         if (isDroneResponseTimeout(error) || isInternalServerError(error) || isServerShutdownError(error)) {
             // A lost reply or server failure does not prove the choice failed. Wait for a fresh server event.
             await retireDecision(decision, 'unconfirmed');
@@ -359,7 +367,7 @@ async function cycle(controller) {
         if (error.action === 'get.options' && isDroneUnavailableError(error)) {
             await storeDroneOptions({ drone: null }, {}, true);
             await waitForDroneAvailability();
-        } else if (isTransientAutomationError(error) || isDroneStateRecheckError(error) || isDroneRewardCollectionError(error) || error.action === 'claim') {
+        } else if (isTransientAutomationError(error) || isDroneStateRecheckError(error) || isDroneRoutingError(error) || isDroneRewardCollectionError(error) || error.action === 'claim') {
             responseFailed = true;
             retryAfterResponseFailure(error);
         } else if (isInsufficientCredits(error)) {
@@ -566,6 +574,7 @@ export function setupDrone() {
                 });
             }
         } else if (type === 'COR3_WS_DRONE_COMPLETED') {
+            for (const attempt of decisionAttempts.values()) if (attempt.missionId === data?.missionId) attempt.controller.abort();
             chrome.storage.local.set({ droneCompleted: data }, () => {
                 if (running) { refreshPending = true; return; }
                 chrome.storage.sync.get(['autoDrone', 'helperMode', 'decisionModifiers'], saved => {

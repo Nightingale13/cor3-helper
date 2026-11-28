@@ -8,6 +8,8 @@ import {
 import { isInteractionPaused, noteManualActivity } from './interaction-guard.js';
 import { commandInteractionScope } from '../shared/interaction-scopes.js';
 import { parseCommand, trackRequest, discardRequest, validMarketId, hasPendingRequest, currentEndpoint, userOwnsRoom, isRoomJoined } from './request-tracker.js';
+import { queuedSaleCreditError } from './credit-balance.js';
+import { reserveMarketEndpoint, releaseMarketEndpoint } from './background-market-reads.js';
 
 // Send a WS message on the active socket (most recently received messages)
 // Throttled: minimum 250ms between sends to avoid "Too many requests" errors.
@@ -23,6 +25,13 @@ let plannedEndpointOwner = null;
 let sendOwner = null;
 let rateLimitUntil = 0;
 const RATE_LIMIT_PAUSE_MS = 30000;
+function publishRateLimit() {
+    window.__cor3RateLimitUntil = rateLimitUntil;
+    window.postMessage({ type: 'COR3_AUTOMATION_RATE_LIMIT', until: rateLimitUntil }, '*');
+}
+window.addEventListener('message', event => {
+    if (event.source === window && event.data?.type === 'COR3_RATE_LIMIT_QUERY') publishRateLimit();
+});
 export function hasOpenSocket() {
     return [getActiveSocket(), ...trackedSockets].some(socket => socket?.readyState === OrigWebSocket.OPEN);
 }
@@ -38,6 +47,15 @@ function isDroneOptions(msg) {
 
 function passiveDroneOptions(msg, options) {
     return isDroneOptions(msg) && !options.requestId && !options.onResponse && !options.onReject;
+}
+function passiveExpeditionRead(msg, options) {
+    const command = parseCommand(msg);
+    return command?.event.name === 'expeditions' && command.event.action === 'get.active' &&
+        !options.requestId && !options.onResponse && !options.onReject;
+}
+function shareExpeditionRead(msg, options) {
+    return passiveExpeditionRead(msg, options) &&
+        hasPendingRequest(getActiveSocket(), 'expeditions', 'get.active');
 }
 
 function rateLimitError() {
@@ -56,6 +74,7 @@ function deferForRateLimit(msg, options) {
 
 export function noteServerRateLimit() {
     rateLimitUntil = Date.now() + RATE_LIMIT_PAUSE_MS;
+    publishRateLimit();
     const pending = wsSendQueue.splice(0);
     for (const entry of pending) deferForRateLimit(entry.msg, entry.options);
     if (wsSendQueue.length) scheduleFlush(RATE_LIMIT_PAUSE_MS, true);
@@ -67,6 +86,7 @@ export function withWsOwner(owner, run) {
     try { return run(); } finally { sendOwner = previous; }
 }
 export function cancelWsOwner(owner) {
+    releaseMarketEndpoint(owner);
     ownerGenerations.set(owner, (ownerGenerations.get(owner) || 0) + 1);
     if (plannedEndpointOwner === owner) { plannedEndpoint = null; plannedEndpointOwner = null; }
 }
@@ -87,8 +107,10 @@ export function discardDisconnectedWrites() {
 
 function enqueue(msg, options, first = false) {
     if (options.cancelled?.()) return false;
+    if (shareExpeditionRead(msg, options)) return true;
     wsSendQueue = wsSendQueue.filter(entry => !entry.options.cancelled?.());
     if (passiveDroneOptions(msg, options) && wsSendQueue.some(entry => passiveDroneOptions(entry.msg, entry.options))) return true;
+    if (passiveExpeditionRead(msg, options) && wsSendQueue.some(entry => passiveExpeditionRead(entry.msg, entry.options))) return true;
     const capacity = WS_QUEUE_MAX + (options.interactive || options.urgent ? 10 : 0);
     if (wsSendQueue.length >= capacity) {
         options.onReject?.({ code: 'request_queue_full', message: 'Game connection is busy; the request was not sent.' });
@@ -128,18 +150,26 @@ function scheduleFlush(delayMs, replace = false) {
 }
 
 function blocked(msg, options = {}) {
+    if (options.requestId?.startsWith('loadout-preset:')) {
+        const command = parseCommand(msg);
+        if (command && hasPendingRequest(getActiveSocket(), command.event.name, command.event.action)) return true;
+    }
     if (isDroneOptions(msg) && (Date.now() - droneOptionsLastTime < DRONE_OPTIONS_INTERVAL_MS ||
         hasPendingRequest(getActiveSocket(), 'drone-missions', 'get.options'))) return true;
     if (options.interactive) return false;
     const command = parseCommand(msg);
     if (command) {
         const { name, action } = command.event;
+        if (options.requestId?.startsWith('valuable:') && hasPendingRequest(getActiveSocket(), name, action)) return true;
         if (name === 'loadout' && action === 'get.options') return false;
         const scope = commandInteractionScope(name);
         const passive = name === 'network-map' && action === 'get.map';
         if (scope && !passive && isInteractionPaused(scope)) return true;
         // Serialize ID-less reads. Manual requests always bypass this helper queue.
         if (name === 'market' && action.startsWith('get.') && hasPendingRequest(getActiveSocket(), name, action)) return true;
+        if (name === 'stash' && ['get.state', 'sell.item'].includes(action) && hasPendingRequest(getActiveSocket(), name, action)) return true;
+        if (name === 'profile' && action === 'get.credits' && hasPendingRequest(getActiveSocket(), name, action)) return true;
+        if (name === 'expeditions' && action === 'get.active' && hasPendingRequest(getActiveSocket(), name, action)) return true;
         return false;
     }
     const room = roomCommand(msg);
@@ -161,7 +191,7 @@ function valid(msg, options) {
     // Recheck ownership when flushing too: the user may have opened the app
     // since this room refresh was queued.
     const room = roomCommand(msg);
-    if (room && userOwnsRoom(room.room)) return false;
+    if (room && userOwnsRoom(room.room) && !(options.desktopSnapshot && room.room === 'desktop' && msg.startsWith('42["join-room",'))) return false;
     if (command?.event.name === 'market' && !validMarketId(command.data?.marketId)) {
         options.onReject?.({ message: 'Market ID is missing or invalid' });
         console.log('[COR3 Helper] Skipped market request with an invalid market ID');
@@ -172,6 +202,7 @@ function valid(msg, options) {
 
 export function wsSendRaw(msg, options = {}) {
     if (!valid(msg, options)) return false;
+    if (shareExpeditionRead(msg, options)) return true;
     if (Date.now() < rateLimitUntil) return deferForRateLimit(msg, options);
     if (blocked(msg, options)) {
         enqueue(msg, options);
@@ -244,7 +275,11 @@ export function wsSendRaw(msg, options = {}) {
     return false;
 
     function sendOnSocket(socket) {
-        const request = trackRequest(socket, msg, 'helper', options);
+        if (options.creditSale) {
+            const error = queuedSaleCreditError(options.creditSale);
+            if (error) { options.onReject?.(error); return true; }
+        }
+        const request = trackRequest(socket, msg, 'helper', { ...options, wireFormat: typeof toSend === 'string' ? 'text' : 'bytes' });
         // The proxy sees helper sends too. Keep the source explicit even for binary packets.
         socket.__cor3HelperSending = true;
         try { socket.send(toSend); }
@@ -287,12 +322,13 @@ function wsSendFlush() {
 
 export function wsSend(msg, options = {}) {
     if (!valid(msg, options)) return false;
+    if (shareExpeditionRead(msg, options)) return true;
     if (Date.now() < rateLimitUntil) return deferForRateLimit(msg, options);
     if (sendOwner) {
         const owner = sendOwner;
         const generation = ownerGenerations.get(owner) || 0;
         const cancelled = options.cancelled;
-        options = { ...options, cancelled: () => !!cancelled?.() || (ownerGenerations.get(owner) || 0) !== generation };
+        options = { ...options, wsOwner: owner, cancelled: () => !!cancelled?.() || (ownerGenerations.get(owner) || 0) !== generation };
     }
     const command = parseCommand(msg);
     if (options.interactive && command?.event.name === 'loadout' && command.event.action !== 'get.options') {
@@ -301,6 +337,7 @@ export function wsSend(msg, options = {}) {
     if (command?.event.name === 'network-map' && command.event.action === 'set.endpoint') {
         plannedEndpoint = command.data?.serverId;
         plannedEndpointOwner = sendOwner;
+        reserveMarketEndpoint(sendOwner);
     }
     options = { endpoint: plannedEndpoint, ...options };
     var now = Date.now();
@@ -357,7 +394,7 @@ export function leaveRoom(room) {
 // Send a join-room message and mark as joined.
 // New format includes jwtToken and clientVersion.
 export function sendJoin(room, options = {}) {
-    if (userOwnsRoom(room) || isRoomJoined(getActiveSocket(), room)) return false;
+    if (!(room === 'desktop' && options.desktopSnapshot) && (userOwnsRoom(room) || isRoomJoined(getActiveSocket(), room))) return false;
     if (wsSendQueue.some(entry => !entry.options.cancelled?.() && entry.msg.startsWith('42["join-room",') && roomCommand(entry.msg)?.room === room)) return false;
     var joinData = { room: room };
     // Include jwtToken (strip "Bearer " prefix from captured token)

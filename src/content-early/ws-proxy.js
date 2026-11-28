@@ -8,6 +8,7 @@ import {
 import { trackRequest, forgetSocket, parseCommand } from './request-tracker.js';
 import { noteManualCommand } from './interaction-guard.js';
 import { discardDisconnectedWrites } from './ws-send.js';
+import { deferBackgroundMarketRead, flushBackgroundMarketReads, clearBackgroundMarketReads } from './background-market-reads.js';
 
 export function decodeBinaryMsg(raw, cb) {
     var codec = window.__cor3MsgpackCodec;
@@ -53,9 +54,23 @@ export function installWebSocketProxy(handleWsMessage) {
                 var origSend = ws.send.bind(ws);
                 ws.send = function (data) {
                     const fromHelper = !!ws.__cor3HelperSending;
+                    const wireFormat = typeof data === 'string' ? 'text' : typeof Blob !== 'undefined' && data instanceof Blob ? 'blob' : 'bytes';
+                    let deferred = false;
                     function trackManual(str) {
                         if (fromHelper || isMinigameSocket) return;
-                        trackRequest(ws, str, 'manual');
+                        let deferredData;
+                        // Strings and byte buffers decode synchronously. Blobs
+                        // retain the existing native send path and ordering.
+                        if (!(typeof Blob !== 'undefined' && data instanceof Blob) && deferBackgroundMarketRead(ws, parseCommand(str), () => {
+                            trackRequest(ws, str, 'manual', { wireFormat });
+                            window.postMessage({ type: 'COR3_WS_LOG', direction: 'sent', source: 'manual', message: str }, '*');
+                            origSend(deferredData);
+                        })) {
+                            deferredData = typeof data === 'string' ? data : ArrayBuffer.isView(data)
+                                ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice() : data.slice(0);
+                            deferred = true; return;
+                        }
+                        trackRequest(ws, str, 'manual', { wireFormat });
                         noteManualCommand(parseCommand(str));
                     }
                     try {
@@ -70,12 +85,12 @@ export function installWebSocketProxy(handleWsMessage) {
                                     }
                                 } catch (e) { /* silent */ }
                             }
-                            window.postMessage({ type: 'COR3_WS_LOG', direction: 'sent', message: data }, '*');
+                            if (!deferred) window.postMessage({ type: 'COR3_WS_LOG', direction: 'sent', source: fromHelper ? 'helper' : 'manual', message: data }, '*');
                         } else if (data instanceof ArrayBuffer || (typeof Uint8Array !== 'undefined' && ArrayBuffer.isView(data))) {
                             decodeBinaryMsg(data, function (str) {
                                 if (str) {
                                     trackManual(str);
-                                    window.postMessage({ type: 'COR3_WS_LOG', direction: 'sent', message: str }, '*');
+                                    if (!deferred) window.postMessage({ type: 'COR3_WS_LOG', direction: 'sent', source: fromHelper ? 'helper' : 'manual', message: str }, '*');
                                     // Capture token from binary 40{...} connect messages
                                     if (str.indexOf('40{') === 0) {
                                         try {
@@ -92,7 +107,7 @@ export function installWebSocketProxy(handleWsMessage) {
                             decodeBinaryMsg(data, function (str) {
                                 if (str) {
                                     trackManual(str);
-                                    window.postMessage({ type: 'COR3_WS_LOG', direction: 'sent', message: str }, '*');
+                                    window.postMessage({ type: 'COR3_WS_LOG', direction: 'sent', source: fromHelper ? 'helper' : 'manual', message: str }, '*');
                                     // Capture token from binary 40{...} connect messages
                                     if (str.indexOf('40{') === 0) {
                                         try {
@@ -107,7 +122,7 @@ export function installWebSocketProxy(handleWsMessage) {
                             });
                         }
                     } catch (e) { /* silent */ }
-                    return origSend(data);
+                    if (!deferred) return origSend(data);
                 };
 
                 ws.addEventListener('message', function (event) {
@@ -122,10 +137,11 @@ export function installWebSocketProxy(handleWsMessage) {
                         var raw = event.data;
                         if (raw instanceof ArrayBuffer || raw instanceof Blob || (typeof Uint8Array !== 'undefined' && ArrayBuffer.isView(raw) && !(raw instanceof DataView))) {
                             decodeBinaryMsg(raw, function (str) {
-                                if (str) handleWsMessage(str, ws);
+                                if (str) { handleWsMessage(str, ws); flushBackgroundMarketReads(ws); }
                             });
                         } else {
                             handleWsMessage(raw, ws);
+                            flushBackgroundMarketReads(ws);
                         }
                     } catch (e) {
                         // silent
@@ -149,6 +165,7 @@ export function installWebSocketProxy(handleWsMessage) {
 
                 // Clean up closed sockets
                 ws.addEventListener('close', function () {
+                    clearBackgroundMarketReads(ws);
                     forgetSocket(ws);
                     console.log('[COR3 Helper] WS closed');
                     const idx = trackedSockets.indexOf(ws);

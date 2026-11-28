@@ -1,5 +1,6 @@
 import { _h, _noData, _safeSetHtml } from './dom-helpers.js';
 import { getCor3Tab } from './utils.js';
+import { rememberDisclosure } from './panel-collapse.js';
 import { refreshAllTimestamps } from './timestamps.js';
 import { state, zoomList } from './state.js';
 
@@ -20,9 +21,9 @@ const loadoutSwSearch = document.getElementById('loadoutSwSearch');
 
 let cachedLoadoutData = null;
 
-loadoutHwToggle.addEventListener('click', () => { loadoutHwToggle.classList.toggle('open'); loadoutHwBody.classList.toggle('open'); });
-loadoutOverviewToggle.addEventListener('click', () => { loadoutOverviewToggle.classList.toggle('open'); loadoutOverviewBody.classList.toggle('open'); });
-loadoutSwToggle.addEventListener('click', () => { loadoutSwToggle.classList.toggle('open'); loadoutSwBody.classList.toggle('open'); });
+rememberDisclosure(loadoutHwToggle, loadoutHwBody);
+rememberDisclosure(loadoutOverviewToggle, loadoutOverviewBody);
+rememberDisclosure(loadoutSwToggle, loadoutSwBody);
 
 const LOADOUT_SPEC_MAP = {
     cpuFrequency: 'CPU Frequency', cpuCores: 'CPU Cores', cpuConsuming: 'Power Consuming',
@@ -581,9 +582,12 @@ export async function refreshLoadout() {
     try {
         const tab = await getCor3Tab();
         if (!tab) throw new Error('No cor3.gg tab');
-        await chrome.tabs.sendMessage(tab.id, { action: "requestLoadout" });
+        const response = await chrome.tabs.sendMessage(tab.id, { action: "requestLoadout" });
+        if (!response?.success) throw new Error(response?.error || 'Could not request loadout data');
         setTimeout(() => { loadLoadout(); refreshAllTimestamps(); }, 3000);
     } catch (e) {
+        showLoadoutError('Refresh failed: ' + e.message);
+        await chrome.storage.local.set({ loadoutError: { message: e.message } });
         setTimeout(() => { loadLoadout(); refreshAllTimestamps(); }, 500);
     }
 }

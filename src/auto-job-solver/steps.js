@@ -550,7 +550,7 @@ export async function stepDiscoverDownloadFolder() {
         }
     }
 
-    log('Sending explicit desktop.get.options command...');
+    log('Requesting the desktop root listing...');
     sendCmd('desktop.get.options', {});
     var result = await new Promise(function (resolve) {
         var timer;
@@ -567,7 +567,7 @@ export async function stepDiscoverDownloadFolder() {
         window.addEventListener('message', handler);
         timer = safeTimeout(function () {
             window.removeEventListener('message', handler);
-            log('desktop.get.options WS command timed out after 8s', 'warn');
+            log('Desktop root listing timed out after 8s', 'warn');
             resolve(null);
         }, 8000, true, 'desktop');
     });
@@ -579,7 +579,7 @@ export async function stepDiscoverDownloadFolder() {
     }
 
     if (result) {
-        log('desktop.get.options response — folders: ' + (result.folders ? result.folders.length : 0) + ', files: ' + (result.files ? result.files.length : 0));
+        log('Desktop root listing — folders: ' + (result.folders ? result.folders.length : 0) + ', files: ' + (result.files ? result.files.length : 0));
         if (result.folders) {
             var dlFolder = result.folders.find(function (f) { return f.name === 'Downloads'; });
             if (dlFolder) {
@@ -590,7 +590,7 @@ export async function stepDiscoverDownloadFolder() {
             log('No "Downloads" folder found in: ' + result.folders.map(function(f) { return f.name; }).join(', '), 'warn');
         }
     } else {
-        log('desktop.get.options returned null/empty', 'warn');
+        log('Desktop root listing returned null/empty', 'warn');
     }
     log('Could not discover Downloads folder ID', 'warn');
     return null;

@@ -1,6 +1,7 @@
 // --- Markets ---
 import { _h, _noData, _clearEl, _safeSetHtml } from './dom-helpers.js';
 import { getCor3Tab, formatTimeRemaining, waitForStorageKey } from './utils.js';
+import { rememberDisclosure } from './panel-collapse.js';
 import { refreshAllTimestamps } from './timestamps.js';
 import { TIMER_LABELS, alarmTimerSelect, renderAlarmList } from './alarms.js';
 import { renderPinnedTimers } from './pinned-timers.js';
@@ -111,12 +112,6 @@ function showMarketInfoPopup(lot) {
 }
 
 function renderMarketInto(container, data, labelPrefix, idPrefix) {
-    var openSections = {};
-    container.querySelectorAll('.expandable-header.open').forEach(hdr => {
-        var key = hdr.getAttribute('data-expand') || hdr.id;
-        if (key) openSections[key] = true;
-    });
-
     _clearEl(container);
 
     if (!data || !data.market) {
@@ -333,19 +328,9 @@ function renderMarketInto(container, data, labelPrefix, idPrefix) {
     _safeSetHtml(container, html);
 
     container.querySelectorAll('.expandable-header').forEach(hdr => {
-        var key = hdr.getAttribute('data-expand') || hdr.id;
-        if (key && openSections[key]) {
-            hdr.classList.add('open');
-            var bodyId = hdr.getAttribute('data-expand') || hdr.id.replace('Toggle', 'Body');
-            var body = document.getElementById(bodyId);
-            if (body) body.classList.add('open');
-        }
-        hdr.addEventListener('click', () => {
-            hdr.classList.toggle('open');
-            const targetId = hdr.getAttribute('data-expand') || hdr.id.replace('Toggle', 'Body');
-            const body = document.getElementById(targetId);
-            if (body) body.classList.toggle('open');
-        });
+        const id = hdr.getAttribute('data-expand') || hdr.id;
+        const bodyId = hdr.getAttribute('data-expand') || hdr.id.replace('Toggle', 'Body');
+        rememberDisclosure(hdr, document.getElementById(bodyId), { id });
     });
 
     if (lotMap && lotMap.length > 0) {

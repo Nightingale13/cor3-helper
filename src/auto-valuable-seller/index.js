@@ -2,43 +2,30 @@
 // Thin listener that dispatches to search, seller, and maintenance modes.
 
 import { log, running, setRunning, setMode, signalDone } from './state.js';
-import { runSearch } from './search-mode.js';
-import { runSeller } from './seller-mode.js';
+import { runValuableWorkflow } from './workflow.js';
 import { forceMaintenanceBatch } from './maintenance.js';
 
 (function () {
     if (window.__cor3ValuableEngineLoaded) return;
     window.__cor3ValuableEngineLoaded = true;
+    let active = false;
+    function start(collect) {
+        if (active || running) { log('A valuable run is still active', 'warn'); return; }
+        active = true; setRunning(true); setMode(collect ? 'seller' : 'search');
+        runValuableWorkflow(collect).catch(error => {
+            if (error.message !== 'Aborted') log(error.message, 'error');
+        }).finally(() => { active = false; signalDone(); });
+    }
 
     window.addEventListener('message', function (event) {
         if (event.source !== window) return;
 
         if (event.data && event.data.type === 'COR3_VALUABLE_START_SEARCH') {
-            if (running) {
-                log('Already running \u2014 ignoring start request', 'warn');
-                return;
-            }
-            setRunning(true);
-            setMode('search');
-            runSearch().catch(function (err) {
-                if (err.message !== 'Stopped') log('Search error: ' + err.message, 'error');
-                signalDone();
-            });
+            start(false);
         }
 
         if (event.data && event.data.type === 'COR3_VALUABLE_START_SELLER') {
-            if (running) {
-                log('Already running \u2014 ignoring start request', 'warn');
-                return;
-            }
-            setRunning(true);
-            setMode('seller');
-            var sServers = event.data.selectedServers || [];
-            var sDownloads = event.data.selectedDownloads || [];
-            runSeller(sServers, sDownloads).catch(function (err) {
-                if (err.message !== 'Stopped') log('Seller error: ' + err.message, 'error');
-                signalDone();
-            });
+            start(true);
         }
 
         if (event.data && event.data.type === 'COR3_VALUABLE_STOP') {
@@ -49,6 +36,7 @@ import { forceMaintenanceBatch } from './maintenance.js';
         }
 
         if (event.data && event.data.type === 'COR3_VALUABLE_FORCE_MAINTENANCE_BATCH') {
+            if (active || running) return;
             var fmServers = event.data.servers;
             if (fmServers && fmServers.length > 0) {
                 forceMaintenanceBatch(fmServers);

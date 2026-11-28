@@ -1,10 +1,14 @@
 // Message listener: handles postMessage requests from content.js / popup
-import { wsSend, wsSendRaw, leaveRoom, sendJoin, withWsOwner, cancelWsOwner } from './ws-send.js';
+import { wsSend, wsSendRaw, leaveRoom, sendJoin, withWsOwner, cancelWsOwner, hasOpenSocket } from './ws-send.js';
 import { OrigWebSocket, trackedSockets, socketLastActivity, getActiveSocket, setActiveSocket } from './state.js';
 import { findHackSoftwareForServerType, findBestSoftwareLoadout, getServerTypeName, hardwareMatches } from '../shared/loadout-resolver.js';
 import { requestJobMarketRead, cancelJobMarketRead } from './job-markets.js';
-import { cancelRequest } from './request-control.js';
+import { cancelRequest, requestOptions } from './request-control.js';
+import { hasPendingRequest } from './request-tracker.js';
 import { repostGameVersions } from './game-versions.js';
+import { requestLoadout, applyLoadoutChanges } from '../shared/loadout-client.js';
+import { createSendCmd, createWaitForEvent, createDelay } from '../shared/ws-utils.js';
+import { getDesktopRoot } from './desktop-root.js';
 
 // Periodic socket health check: clean up dead sockets and detect stale connections
 export function installSocketHealthCheck() {
@@ -36,6 +40,51 @@ export function installSocketHealthCheck() {
 export function installMessageListener() {
     window.addEventListener('message', function (event) {
         if (event.source !== window) return;
+        if (event.data?.type === 'COR3_MAINTENANCE_POLL') {
+            const requestId = event.data.requestId;
+            if (typeof requestId !== 'string' || !requestId.startsWith('maintenance-observer:')) return;
+            const reply = extra => window.postMessage({ type: 'COR3_MAINTENANCE_POLL_RESULT', requestId, ...extra }, '*');
+            if (!hasOpenSocket() || window.__cor3InitialFetchInProgress ||
+                hasPendingRequest(getActiveSocket(), 'network-map', 'get.map')) { reply({ skipped: true }); return; }
+            // Read the global map without joining rooms or changing endpoints.
+            wsSend('42["event",{"event":{"name":"network-map","action":"get.map"},"data":{}}]', {
+                ...requestOptions(requestId), onResponse: payload => reply({ error: !!payload.error }),
+                onReject: () => reply({ error: true })
+            });
+            return;
+        }
+        if (event.data?.type === 'COR3_VALUABLE_DESKTOP_ROOT') {
+            const requestId = event.data.requestId;
+            if (!requestId?.startsWith('valuable:')) return;
+            const options = requestOptions(requestId);
+            getDesktopRoot().then(data => {
+                if (!options.cancelled?.()) window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, data }, '*');
+            }, error => {
+                if (!options.cancelled?.()) window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, error: { message: error.message } }, '*');
+            });
+            return;
+        }
+        if (event.data?.type === 'COR3_LOADOUT_PRESET_ACTION') {
+            const { requestId, action, data } = event.data;
+            if (!requestId?.startsWith('loadout-preset:') || !['get.options', 'equip.hardware', 'equip.software', 'unequip.software'].includes(action)) return;
+            withWsOwner('loadout-preset', () => wsSend('42' + JSON.stringify(['event', { event: { name: 'loadout', action }, data }]), {
+                ...requestOptions(requestId), interactive: true,
+                onReject: error => window.postMessage({ type: 'COR3_LOADOUT_PRESET_REPLY', requestId, error }, '*')
+            }));
+            return;
+        }
+        if (event.data?.type === 'COR3_VALUABLE_ACTION') {
+            const { requestId, name, action, data, creditSale } = event.data;
+            const allowed = { sai: ['get.files', 'get.logs', 'file.search-valuable', 'log.search-valuable', 'file.download', 'log.download'],
+                market: ['get.sellable-items', 'sell.items'], profile: ['get.credits'], 'network-map': ['set.endpoint'], desktop: ['open.folder', 'get.file.analysis'] };
+            if (!requestId?.startsWith('valuable:') || !allowed[name]?.includes(action)) return;
+            withWsOwner('auto-valuable', () => wsSend('42' + JSON.stringify(['event', { event: { name, action }, data }]), {
+                ...requestOptions(requestId), creditSale: action === 'sell.items' ? creditSale || {} : undefined,
+                onReject: error => window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId,
+                    error: { ...error, notSent: true } }, '*')
+            }));
+            return;
+        }
         if (event.data?.type === 'COR3_CANCEL_REQUEST') { cancelRequest(event.data.requestId); return; }
         if (event.data?.type === 'COR3_SUBSCRIBE_EXPEDITIONS') {
             sendJoin('expeditions', { urgent: true });
@@ -103,119 +152,23 @@ export function installMessageListener() {
                     });
                 }
 
-                // --- Helper: wait for a specific postMessage event with timeout ---
-                function waitForDevTcMsg(eventType, timeoutMs) {
-                    return new Promise(function (resolve, reject) {
-                        var done = false;
-                        var timer = setTimeout(function () {
-                            if (!done) { done = true; window.removeEventListener('message', handler); reject(new Error('Timeout waiting for ' + eventType)); }
-                        }, timeoutMs || 10000);
-                        function handler(evt) {
-                            if (done) return;
-                            if (evt.data && evt.data.type === eventType) {
-                                done = true;
-                                clearTimeout(timer);
-                                window.removeEventListener('message', handler);
-                                resolve(evt.data);
-                            }
-                        }
-                        window.addEventListener('message', handler);
+                const loadoutSend = createSendCmd('COR3_AUTOJOB_CMD', 'dev-reachability');
+                const loadoutWait = createWaitForEvent();
+                const loadoutDelay = createDelay(null, 'loadout');
+                async function ensureDevTcHackLoadout(targetId, targetName) {
+                    const type = getServerTypeName(targetId);
+                    if (!type) throw new Error('Cannot determine server type for ' + targetName);
+                    addLog('⚡ Loadout: fetching data for ' + type + '...');
+                    const loadout = await requestLoadout(loadoutSend, loadoutWait);
+                    const candidates = findHackSoftwareForServerType(loadout.ownedSoftware, type);
+                    const best = findBestSoftwareLoadout(loadout, candidates, 'HACK');
+                    if (!best) throw new Error('No bootable hack software for ' + type);
+                    const alreadyBest = loadout.equippedSoftware.length === 1 && loadout.equippedSoftware[0].id === best.sw.id &&
+                        hardwareMatches(loadout.equippedHardware, best.hardware);
+                    if (!alreadyBest) await applyLoadoutChanges(loadout, best.hardware, [best.sw.id], {
+                        send: loadoutSend, wait: loadoutWait, delay: loadoutDelay, log: addLog
                     });
-                }
-
-                // --- Helper: ensure hack-only loadout before hacking a server ---
-                function ensureDevTcHackLoadout(targetId, targetName) {
-                    return new Promise(function (resolve) {
-                        var serverTypeName = getServerTypeName(targetId);
-                        if (!serverTypeName) {
-                            addLog('⚡ Loadout: cannot determine server type — skipping loadout');
-                            resolve(true);
-                            return;
-                        }
-                        addLog('⚡ Loadout: fetching data for ' + serverTypeName + '...');
-                        window.__cor3AutoJobRequestLoadout();
-                        waitForDevTcMsg('COR3_AUTOJOB_LOADOUT', 10000).then(function (resp) {
-                            if (!resp || !resp.data) {
-                                addLog('⚡ Loadout: no data — proceeding without loadout');
-                                resolve(true);
-                                return;
-                            }
-                            var loadout = resp.data;
-                            var allSw = loadout.ownedSoftware || [];
-                            var equippedSwIds = (loadout.equippedSoftware || []).map(function (s) { return s.id; });
-                            var hackCandidates = findHackSoftwareForServerType(allSw, serverTypeName);
-                            if (hackCandidates.length === 0) {
-                                addLog('⚡ Loadout: no hack software for ' + serverTypeName + ' — proceeding anyway');
-                                resolve(true);
-                                return;
-                            }
-                            var bestHack = findBestSoftwareLoadout(loadout, hackCandidates, 'HACK');
-                            if (!bestHack) {
-                                addLog('⚡ Loadout: no bootable hack software for ' + serverTypeName + ' — proceeding anyway');
-                                resolve(true);
-                                return;
-                            }
-                            addLog('⚡ Loadout: found ' + hackCandidates.length + ' hack candidate(s) for ' + serverTypeName + ' — best: ' + bestHack.sw.name + ' (power ' + bestHack.power + ')');
-                            var targetSwIds = [bestHack.sw.id];
-                            var currentHw = loadout.equippedHardware || {};
-                            var alreadyBest = equippedSwIds.length === 1 && equippedSwIds[0] === bestHack.sw.id &&
-                                hardwareMatches(currentHw, bestHack.hardware);
-                            if (alreadyBest) {
-                                addLog('⚡ Loadout: best hack software "' + bestHack.sw.name + '" already equipped');
-                                resolve(true);
-                                return;
-                            }
-                            addLog('⚡ Loadout: equipping hack software "' + bestHack.sw.name + '" for ' + serverTypeName);
-                            applyDevTcLoadout(loadout, bestHack.hardware, targetSwIds).then(function () {
-                                resolve(true);
-                            });
-                        }).catch(function () {
-                            addLog('⚡ Loadout: fetch timed out — proceeding without loadout');
-                            resolve(true);
-                        });
-                    });
-                }
-
-                // --- Helper: apply loadout changes (unequip/equip hardware+software) ---
-                function applyDevTcLoadout(loadout, targetHw, targetSwIds) {
-                    var currentHw = loadout.equippedHardware || {};
-                    var currentSwIds = (loadout.equippedSoftware || []).map(function (s) { return s.id; });
-                    var steps = [];
-                    for (var ui = 0; ui < currentSwIds.length; ui++) {
-                        if (targetSwIds.indexOf(currentSwIds[ui]) < 0) {
-                            steps.push({ action: 'unequip-sw', id: currentSwIds[ui] });
-                        }
-                    }
-                    var hwSlots = ['cpu', 'gpu', 'ram', 'psu'];
-                    for (var hi = 0; hi < hwSlots.length; hi++) {
-                        var slot = hwSlots[hi];
-                        var curId = currentHw[slot] ? currentHw[slot].id : null;
-                        var tgtId = targetHw[slot] ? targetHw[slot].id : null;
-                        if (tgtId && tgtId !== curId) {
-                            steps.push({ action: 'equip-hw', id: tgtId });
-                        }
-                    }
-                    for (var ei = 0; ei < targetSwIds.length; ei++) {
-                        if (currentSwIds.indexOf(targetSwIds[ei]) < 0) {
-                            steps.push({ action: 'equip-sw', id: targetSwIds[ei] });
-                        }
-                    }
-                    var idx = 0;
-                    function doStep() {
-                        if (idx >= steps.length) return Promise.resolve();
-                        var step = steps[idx++];
-                        if (step.action === 'unequip-sw') {
-                            window.__cor3AutoJobUnequipSoftware(step.id);
-                        } else if (step.action === 'equip-hw') {
-                            window.__cor3AutoJobEquipHardware(step.id);
-                        } else if (step.action === 'equip-sw') {
-                            window.__cor3AutoJobEquipSoftware(step.id);
-                        }
-                        return waitForDevTcMsg('COR3_AUTOJOB_LOADOUT', 8000).catch(function () {}).then(function () {
-                            return new Promise(function (r) { setTimeout(r, 500); });
-                        }).then(doStep);
-                    }
-                    return doStep();
+                    return true;
                 }
 
                 // --- Helper: login to a server (use existing access or hack with loadout) ---
@@ -268,7 +221,7 @@ export function installMessageListener() {
                                         setTimeout(function () {
                                             startHackWithRetry(targetId, targetName, resolve, 0);
                                         }, 300);
-                                    });
+                                    }).catch(error => resolve({ ok: false, error: error.message }));
                                 }
                             }
                         }
@@ -299,7 +252,7 @@ export function installMessageListener() {
                                         setTimeout(function () {
                                             startHackWithRetry(targetId, targetName, resolve, attempt + 1);
                                         }, 1000);
-                                    });
+                                    }).catch(error => resolve({ ok: false, error: error.message }));
                                     return;
                                 }
                                 resolve({ ok: false, error: 'Hack error on ' + targetName + ': ' + errMsg });
@@ -607,6 +560,9 @@ export function installMessageListener() {
         if (event.data && event.data.type === 'COR3_REQUEST_STASH') {
             window.__cor3RequestStash(event.data.requestId);
         }
+        if (event.data?.type === 'COR3_REQUEST_CREDITS' && event.data.requestId?.startsWith('seller-credits:')) {
+            wsSend('42["event",{"event":{"name":"profile","action":"get.credits"},"data":{}}]', requestOptions(event.data.requestId));
+        }
         if (event.data && event.data.type === 'COR3_REQUEST_SPECIALISTS') {
             window.__cor3RequestSpecialists();
         }
@@ -660,7 +616,7 @@ export function installMessageListener() {
             leaveRoom('stash');
         }
         if (event.data && event.data.type === 'COR3_SELL_ITEM') {
-            window.__cor3SellItem(event.data.itemId, event.data.quantity || 1, event.data.skipStashRefresh, event.data.requestId);
+            window.__cor3SellItem(event.data.itemId, event.data.quantity || 1, event.data.skipStashRefresh, event.data.requestId, event.data.creditSale);
         }
         // Decision response from popup
         if (event.data && event.data.type === 'COR3_RESPOND_DECISION') {
@@ -677,8 +633,8 @@ export function installMessageListener() {
             });
         }
         if (event.data && event.data.type === 'COR3_REQUEST_USOL_MERCENARIES') {
-            window.__cor3RequestUsolMercenaries(function () {
-                window.postMessage({ type: 'COR3_USOL_MERCS_DONE' }, '*');
+            window.__cor3RequestUsolMercenaries(function (success) {
+                window.postMessage({ type: 'COR3_USOL_MERCS_DONE', success: success === true }, '*');
             }, { force: !!event.data.force });
         }
         if (event.data && event.data.type === 'COR3_REQUEST_EXPEDITION_CONFIG') {
@@ -726,8 +682,8 @@ export function installMessageListener() {
             window.__cor3KeepAlive();
         }
         // --- Auto Job Solver commands from content.js ---
-        if (event.data?.type === 'COR3_AUTOJOB_STOP') cancelWsOwner('auto-jobs');
-        if (event.data?.type === 'COR3_VALUABLE_STOP') cancelWsOwner('auto-valuable');
+        if (['COR3_AUTOJOB_STOP', 'COR3_AUTOJOB_DONE'].includes(event.data?.type)) cancelWsOwner('auto-jobs');
+        if (['COR3_VALUABLE_STOP', 'COR3_VALUABLE_DONE'].includes(event.data?.type)) cancelWsOwner('auto-valuable');
         if (event.data && event.data.type === 'COR3_AUTOJOB_CMD') {
             withWsOwner(event.data.owner || 'auto-jobs', () => {
             var cmd = event.data.cmd;

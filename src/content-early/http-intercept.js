@@ -1,6 +1,7 @@
 // HTTP intercept: fetch and XHR overrides for version capture, polling parse, bearer token
 import { setCapturedBearerToken } from './state.js';
 import { recordGameVersion } from './game-versions.js';
+import { captureDesktopRoot } from './desktop-root.js';
 
 // --- Helper: Parse Socket.IO polling response for desktop.get.options ---
 // Socket.IO polling responses can contain multiple messages concatenated.
@@ -38,6 +39,7 @@ function parsePollingForDesktopOptions(responseText) {
                 var parsed = JSON.parse(jsonStr);
                 if (Array.isArray(parsed) && parsed[0] === 'desktop' && parsed[1]) {
                     var payload = parsed[1];
+                    if (!payload.error) captureDesktopRoot(payload);
                     if (payload.event && payload.event.action === 'get.options' && payload.data) {
                         console.log('[COR3 Helper] Desktop get.options found in polling response — folders:', payload.data.folders ? payload.data.folders.length : 0);
                         // Cache Downloads folder ID

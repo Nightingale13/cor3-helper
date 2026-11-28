@@ -1,6 +1,7 @@
 // WebSocket command wrappers: stash, specialists, loadout, auto-job, valuable seller, updater
 import { wsSend, enterRooms } from './ws-send.js';
 import { requestOptions } from './request-control.js';
+import { getDesktopRoot } from './desktop-root.js';
 
 // Refresh state without leaving a room the player may be using.
 window.__cor3RequestStash = function (requestId) {
@@ -13,11 +14,11 @@ window.__cor3RequestStash = function (requestId) {
 };
 
 // Sell an item from stash
-window.__cor3SellItem = function (itemId, quantity, skipStashRefresh, requestId) {
+window.__cor3SellItem = function (itemId, quantity, skipStashRefresh, requestId, creditSale) {
     quantity = quantity || 1;
     console.log('[COR3 Helper] Selling item:', itemId, 'qty:', quantity);
     var msg = '42["event",{"event":{"name":"stash","action":"sell.item"},"data":{"itemId":"' + itemId + '","quantity":' + quantity + '}}]';
-    wsSend(msg, requestOptions(requestId));
+    wsSend(msg, { ...requestOptions(requestId), creditSale: requestId?.startsWith('inventory-seller:') ? creditSale || {} : creditSale });
     if (!skipStashRefresh) {
         setTimeout(function () {
             window.__cor3RequestStash();
@@ -135,8 +136,8 @@ window.__cor3AutoJobOpenFolder = function (folderId) {
     wsSend(msg);
 };
 window.__cor3AutoJobGetDesktopOptions = function () {
-    var msg = '42["event",{"event":{"name":"desktop","action":"get.options"},"data":{}}]';
-    wsSend(msg);
+    getDesktopRoot().then(data => window.postMessage({ type: 'COR3_AUTOJOB_DESKTOP_OPTIONS', data, error: null }, '*'),
+        error => window.postMessage({ type: 'COR3_AUTOJOB_DESKTOP_OPTIONS', data: null, error: { message: error.message } }, '*'));
 };
 window.__cor3AutoJobDecryptFile = function (fileId) {
     var msg = '42["event",{"event":{"name":"desktop","action":"decrypt.file"},"data":{"fileId":"' + fileId + '"}}]';

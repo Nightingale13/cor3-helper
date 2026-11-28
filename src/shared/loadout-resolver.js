@@ -15,6 +15,21 @@ export function hardwareMatches(currentHw, targetHw) {
     return true;
 }
 
+// Every intermediate hardware set must fit the PSU, not just the final set.
+// Raise capacity first, reduce consumption before increasing it, and lower
+// capacity only after all consumers have reached their target configuration.
+export function orderHardwareChanges(currentHw, targetHw) {
+    return ['cpu', 'gpu', 'ram', 'psu'].filter(slot => targetHw[slot] && currentHw[slot]?.id !== targetHw[slot].id)
+        .map(slot => {
+            const current = currentHw[slot];
+            const target = targetHw[slot];
+            const consuming = slot + 'Consuming';
+            return { slot, module: target,
+                priority: slot === 'psu' ? ((target.specs?.psuPower || 0) >= (current?.specs?.psuPower || 0) ? 0 : 2) : 1,
+                delta: (target.specs?.[consuming] || 0) - (current?.specs?.[consuming] || 0) };
+        }).sort((a, b) => a.priority - b.priority || a.delta - b.delta);
+}
+
 // Parse consuming array: 2-value = [min,max] (base=0), 3-value = [base,min,max]
 export function parseConsuming(vals) {
     if (!vals || !Array.isArray(vals) || vals.length < 2) return null;

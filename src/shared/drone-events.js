@@ -4,10 +4,18 @@ export function isSupersededDroneEvent(error) {
     return /\bevent\b.*\bexpired\b.*\bnewer event\b/i.test(error?.message || '');
 }
 
+export function isFinishedDroneMissionError(error) {
+    const message = (error?.message || '').replace(/^Drone automation paused:\s*/, '').trim();
+    return error?.code === 'drone_mission_finished' ||
+        /^Mission is not running\s*[-—–:]\s*events can no longer be resolved[.!]?$/i.test(message);
+}
+
 export function currentDroneDecision(options, mission, eventCache, retired = [], missionUpdatedAt = 0) {
     const missionId = options?.activeMissionId;
     if (!missionId) return null;
     if (mission?.id !== missionId) mission = null;
+    if (['COMPLETED', 'ARCHIVED', 'FAILED', 'DESTROYED', 'CANCELLED'].includes(mission?.status) ||
+        Date.parse(mission?.endTime) <= Date.now()) return null;
     const snapshot = Array.isArray(mission?.channelEvents) ? mission.channelEvents.at(-1) : null;
     const push = Object.values(eventCache || {}).filter(entry => entry.missionId === missionId && entry.event?.eventId).at(-1);
     let event = snapshot;

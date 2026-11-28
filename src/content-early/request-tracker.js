@@ -52,13 +52,15 @@ export function trackRequest(socket, raw, source, options = {}) {
     if (!command) return;
     const { name, action } = command.event;
     if (name === 'network-map' && action === 'set.endpoint') endpoints.delete(socket);
-    if (!['market', 'network-map', 'sai', 'expeditions', 'mail', 'stash', 'drone-missions'].includes(name)) return;
+    if (!['market', 'network-map', 'sai', 'desktop', 'loadout', 'expeditions', 'mail', 'stash', 'drone-missions', 'profile'].includes(name)) return;
     let ledger = sockets.get(socket);
     if (!ledger) { ledger = new Map(); sockets.set(socket, ledger); }
     const key = name + ':' + action;
     const pending = prune(socket, key);
-    const request = { source, marketId: command.data?.marketId, requestId: options.requestId,
+    const request = { source, marketId: command.data?.marketId, lotId: command.data?.lotId, requestId: options.requestId,
+        wireFormat: options.wireFormat, owner: options.wsOwner,
         activityCost: options.activityCost,
+        saleItems: name === 'market' && action === 'sell.items' ? command.data?.items : undefined,
         repairTarget: name === 'drone-missions' && action === 'repair' ? command.data?.targetDurability : undefined,
         droneRevision: options.droneRevision?.(),
         serverId: command.data?.serverId, action, ambiguous: false, onResponse: options.onResponse,

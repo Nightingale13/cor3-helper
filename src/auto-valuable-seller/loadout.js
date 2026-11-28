@@ -15,103 +15,38 @@ import {
     findHackSoftwareForServerType, findSearchSoftwareForServerType,
     getServerTypeName
 } from '../shared/loadout-resolver.js';
+import { requestLoadout, applyLoadoutChanges } from '../shared/loadout-client.js';
 
 // ---- Loadout data fetching ----
 
 export async function getLoadoutData(forceRefresh) {
+    await delay(0);
     if (!forceRefresh && _cachedLoadout && (Date.now() - _cachedLoadoutAt < 60000)) {
         return _cachedLoadout;
     }
     var sinceLastFetch = Date.now() - _lastLoadoutFetchAt;
-    if (sinceLastFetch < LOADOUT_COOLDOWN_MS && _cachedLoadout) {
-        return _cachedLoadout;
-    }
+    if (sinceLastFetch < LOADOUT_COOLDOWN_MS) await delay(LOADOUT_COOLDOWN_MS - sinceLastFetch);
     log('Loadout: requesting fresh data via WS...');
     setLastLoadoutFetchAt(Date.now());
-    sendCmd('loadout.get', {});
     try {
-        var resp = await waitForEvent('COR3_AUTOJOB_LOADOUT', 15000);
-        if (resp.data) {
-            setCachedLoadout(resp.data);
-            return resp.data;
-        }
+        const data = await requestLoadout(sendCmd, waitForEvent, 15000);
+        setCachedLoadout(data);
+        return data;
     } catch (e) {
-        log('Loadout: fetch timeout', 'warn');
+        invalidateLoadoutCache();
+        if (e.message === 'Aborted') throw e;
+        log('Loadout: fetch failed — ' + e.message, 'warn');
+        throw e;
     }
-    return _cachedLoadout || null;
 }
 
 // ---- Apply loadout change (unequip/equip hardware+software) ----
 
 export async function applyLoadoutChange(loadout, targetHw, targetSwIds) {
-    log('Loadout: applying change — target sw count: ' + targetSwIds.length);
-    var currentHw = loadout.equippedHardware || {};
-    var currentSwIds = (loadout.equippedSoftware || []).map(function (s) { return s.id; });
-    var changed = false;
-
-    // 1. Unequip software that is NOT in targetSwIds
-    for (var ui = 0; ui < currentSwIds.length; ui++) {
-        if (targetSwIds.indexOf(currentSwIds[ui]) >= 0) continue;
-        var unequipName = currentSwIds[ui];
-        var eqSw = loadout.equippedSoftware || [];
-        for (var un = 0; un < eqSw.length; un++) {
-            if (eqSw[un].id === currentSwIds[ui]) { unequipName = eqSw[un].name + ' (' + currentSwIds[ui] + ')'; break; }
-        }
-        log('Loadout: unequipping software ' + unequipName);
-        sendCmd('loadout.unequip.software', { moduleConfigId: currentSwIds[ui] });
-        await waitForEvent('COR3_AUTOJOB_LOADOUT', 8000);
-        await delay(500);
-        changed = true;
-    }
-
-    // 2. Equip hardware if changed — smart order to avoid PSU rejection
-    var hwChanges = [];
-    var hwSlots = ['cpu', 'gpu', 'ram', 'psu'];
-    for (var hci = 0; hci < hwSlots.length; hci++) {
-        var hSlot = hwSlots[hci];
-        var hCurId = currentHw[hSlot] ? currentHw[hSlot].id : null;
-        var hTgtId = targetHw[hSlot] ? targetHw[hSlot].id : null;
-        if (hTgtId && hTgtId !== hCurId) {
-            var curConsume = 0, tgtConsume = 0;
-            if (hSlot === 'cpu') { curConsume = currentHw.cpu ? (currentHw.cpu.specs.cpuConsuming || 0) : 0; tgtConsume = targetHw.cpu.specs.cpuConsuming || 0; }
-            if (hSlot === 'gpu') { curConsume = currentHw.gpu ? (currentHw.gpu.specs.gpuConsuming || 0) : 0; tgtConsume = targetHw.gpu.specs.gpuConsuming || 0; }
-            hwChanges.push({ slot: hSlot, id: hTgtId, name: targetHw[hSlot].name || hTgtId, delta: tgtConsume - curConsume, isPsu: hSlot === 'psu' });
-        }
-    }
-    var psuUpgrade = hwChanges.find(function (c) { return c.isPsu && targetHw.psu && currentHw.psu && (targetHw.psu.specs.psuPower || 0) > (currentHw.psu.specs.psuPower || 0); });
-    var orderedHwChanges = [];
-    if (psuUpgrade) orderedHwChanges.push(psuUpgrade);
-    hwChanges.sort(function (a, b) { return a.delta - b.delta; });
-    for (var hoi = 0; hoi < hwChanges.length; hoi++) {
-        if (hwChanges[hoi] !== psuUpgrade) orderedHwChanges.push(hwChanges[hoi]);
-    }
-    for (var hi = 0; hi < orderedHwChanges.length; hi++) {
-        var hc = orderedHwChanges[hi];
-        log('Loadout: equipping ' + hc.slot.toUpperCase() + ' \u2192 ' + hc.name);
-        sendCmd('loadout.equip.hardware', { moduleConfigId: hc.id });
-        await waitForEvent('COR3_AUTOJOB_LOADOUT', 8000);
-        await delay(500);
-        changed = true;
-    }
-
-    // 3. Equip target software
-    for (var ei = 0; ei < targetSwIds.length; ei++) {
-        var swName = '';
-        var allSw = loadout.ownedSoftware || [];
-        for (var k = 0; k < allSw.length; k++) {
-            if (allSw[k].id === targetSwIds[ei]) { swName = allSw[k].name; break; }
-        }
-        log('Loadout: equipping software ' + swName + ' (' + targetSwIds[ei] + ')');
-        sendCmd('loadout.equip.software', { moduleConfigId: targetSwIds[ei] });
-        await waitForEvent('COR3_AUTOJOB_LOADOUT', 8000);
-        await delay(500);
-        changed = true;
-    }
-
-    if (changed) {
-        return await getLoadoutData(true);
-    }
-    return loadout;
+    invalidateLoadoutCache();
+    const confirmed = await applyLoadoutChanges(loadout, targetHw, targetSwIds, { send: sendCmd, wait: waitForEvent, delay, log });
+    setCachedLoadout(confirmed);
+    return confirmed;
 }
 
 // ---- Ensure hack-only loadout for a server ----

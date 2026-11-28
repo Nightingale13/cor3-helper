@@ -1,4 +1,5 @@
 import { el } from './dom-helpers.js';
+import { rememberDetails } from './panel-collapse.js';
 import { activityDay, emptyActivityDay, availableActivityDays } from '../shared/activity-summary.js';
 import { formatJobLog } from '../shared/job-log-format.js';
 
@@ -15,7 +16,9 @@ const points = value => Number(value || 0).toLocaleString();
 function cost(value, unknown) { return unknown && !value ? 'Not available' : money(value) + (unknown ? ' + ' + unknown + ' cost unavailable' : ''); }
 function trend(value) { return (value > 0 ? '📈 +' : value < 0 ? '📉 ' : '➖ ') + money(value); }
 function signedColour(value) { return value > 0 ? 'activity-positive' : value < 0 ? 'activity-negative' : 'activity-neutral'; }
+function saleIncome(value, unknown) { return unknown && !value ? 'Earnings unavailable' : money(value) + (unknown ? ' + earnings unavailable' : ''); }
 function description(entry) {
+    if (entry.kind === 'valuableSale') return 'Sold ' + entry.quantity + (entry.quantity === 1 ? ' valuable' : ' valuables') + ' · 💰 ' + saleIncome(entry.earnings, entry.unknown);
     const name = formatJobLog(entry.name || 'Unknown job');
     const labels = { jobDone: 'Completed ' + name, jobSkipped: 'Skipped ' + name + (entry.reason ? ': ' + formatJobLog(entry.reason) : ''),
         mercenaryLaunch: 'Sent a mercenary expedition', droneLaunch: 'Launched a drone flight', droneRepair: 'Started a drone repair' };
@@ -37,6 +40,8 @@ function render() {
     quick.title = 'Jobs completed and recorded net credit change for the selected day';
     const rows = [
         ['Jobs completed', day.jobs, day.jobs ? 'activity-count' : 'activity-neutral'], ['💰 Job earnings', money(day.jobEarnings), signedColour(day.jobEarnings)],
+        ['Valuables sold', day.valuablesSold, day.valuablesSold ? 'activity-count' : 'activity-neutral'],
+        ['💰 Valuable earnings', saleIncome(day.valuableEarnings, day.valuableUnknown), signedColour(day.valuableEarnings)],
         ['⭐ Market reputation gained', points(day.reputation), day.reputation < 0 ? 'activity-negative' : day.reputation ? 'activity-reputation' : 'activity-neutral'],
         ['🏅 Renown (player XP) gained', points(renown), renown < 0 ? 'activity-negative' : renown ? 'activity-xp' : 'activity-neutral'],
         ['Credits received', money(day.creditsIn), signedColour(day.creditsIn)], ['Credits spent', money(day.creditsOut), signedColour(-day.creditsOut)],
@@ -60,6 +65,4 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.activitySummary) { revision++; summary = changes.activitySummary.newValue; render(); }
 });
 setInterval(render, 30000);
-let expansionTouched = false;
-chrome.storage.local.get('activitySummaryExpanded').then(data => { if (!expansionTouched) panel.open = data.activitySummaryExpanded === true; });
-panel.addEventListener('toggle', () => { expansionTouched = true; chrome.storage.local.set({ activitySummaryExpanded: panel.open }); });
+rememberDetails(panel, 'activitySummaryExpanded');

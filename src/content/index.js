@@ -19,6 +19,9 @@ import { setupAutoDailyHack } from './daily-hack.js';
 import { setupEngineRelay } from './engine-relay.js';
 import { checkAutoSendOnExpeditionData, stopAutoSend, setupAutoSendRecovery } from './auto-send.js';
 import { setupActivityTracking } from './activity.js';
+import { setupInventoryAutoSeller } from './inventory-auto-seller.js';
+import { setupMaintenanceDiagnostics } from './maintenance-diagnostics.js';
+import { setupMarketDiagnostics } from './market-diagnostics.js';
 
 setupActivityTracking();
 setupWsRelay();
@@ -27,6 +30,9 @@ setupEngineRelay();
 setupDrone();
 setupAutoDailyHack();
 setupAutoSendRecovery();
+setupInventoryAutoSeller();
+setupMaintenanceDiagnostics();
+setupMarketDiagnostics();
 
 // On page load: check cached expedition data for auto-send trigger
 setTimeout(() => {

@@ -327,7 +327,8 @@ async function solveIPInjection(job) {
     try {
         transitData = await waitForEvent('COR3_AUTOJOB_SAI_TRANSIT', 10000);
     } catch (e) {
-        throw new Error('Failed to get transit data');
+        if (e.message === 'Aborted') throw e;
+        throw Object.assign(new Error('Failed to get transit data: ' + e.message), { code: e.code });
     }
 
     if (transitData.error) {
@@ -804,7 +805,8 @@ async function solveIPCleanup(job) {
     try {
         transitData = await waitForEvent('COR3_AUTOJOB_SAI_TRANSIT', 10000);
     } catch (e) {
-        throw new Error('Failed to get transit data');
+        if (e.message === 'Aborted') throw e;
+        throw Object.assign(new Error('Failed to get transit data: ' + e.message), { code: e.code });
     }
 
     if (transitData.error) {

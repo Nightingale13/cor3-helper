@@ -1,6 +1,7 @@
 // --- Mercenaries ---
 import { _h, _noData, _clearEl, _safeSetHtml } from './dom-helpers.js';
 import { getCor3Tab, waitForStorageKey } from './utils.js';
+import { rememberDisclosure } from './panel-collapse.js';
 import { refreshAllTimestamps } from './timestamps.js';
 import { state } from './state.js';
 import { freshMarketFailure, MARKET_RECHECK_MS } from '../shared/market-reachability.js';
@@ -47,10 +48,7 @@ export function updateMercWarning(settings) {
     mercWarning.style.background = warning.danger ? 'rgba(255,68,68,0.15)' : 'rgba(255,160,0,0.15)';
 }
 
-mercenariesSectionToggle.addEventListener('click', () => {
-    mercenariesSectionToggle.classList.toggle('open');
-    mercenariesSectionBody.classList.toggle('open');
-});
+rememberDisclosure(mercenariesSectionToggle, mercenariesSectionBody);
 
 export async function requestMercenaries() {
     mercenariesContainer.replaceChildren(_noData('Loading mercenaries...'));
@@ -350,7 +348,7 @@ function renderMercenaries(coreData, usolData, usolAvailable, usolMaintenanceEnd
             }
         }
         if (timerHtml) timerHtml += ')';
-        const banner = _h('div', {className: 'warning-banner'}, '⚠️ USOL market could not be reached on the last check' + timerHtml + '.');
+        const banner = _h('div', {className: 'warning-banner'}, '⚠️ USOL unavailable' + timerHtml + '. Auto-send can still use HOME mercenaries.');
         mercenariesContainer.appendChild(banner);
         setTimeout(() => banner.remove(), Math.max(0, checkedAt + MARKET_RECHECK_MS - Date.now()));
     }
@@ -378,7 +376,7 @@ function renderMercenaries(coreData, usolData, usolAvailable, usolMaintenanceEnd
         const usolFirst = autoChooseUsolFirstToggle && autoChooseUsolFirstToggle.checked;
         const costLimiterOn = applyMercCostLimiterToggle && applyMercCostLimiterToggle.checked;
         const maxCost = maxMercCostInput ? parseInt(maxMercCostInput.value, 10) || 15000 : 15000;
-        let available = allMercs.filter(m => m.status === 'AVAILABLE' && m._expeditionConfig);
+        let available = allMercs.filter(m => m.status === 'AVAILABLE' && m._expeditionConfig && (usolAvailable !== false || m._market !== 'usol'));
         if (ignoreElite) available = available.filter(m => !m._isElite);
         if (costLimiterOn) available = available.filter(m => (m._expeditionConfig.totalCost || 0) <= maxCost);
         if (available.length > 0) {
@@ -421,7 +419,7 @@ function renderMercenaries(coreData, usolData, usolAvailable, usolMaintenanceEnd
         header.appendChild(_h('img', {src: 'factions/core_faction-96x96.png', alt: 'CORE'}));
         const body = document.createElement('div');
         body.className = 'merc-market-body';
-        header.addEventListener('click', () => { header.classList.toggle('expanded'); body.classList.toggle('expanded'); });
+        rememberDisclosure(header, body, { id: 'coreMercenaries', headerClass: 'expanded', bodyClass: 'expanded' });
         coreParsed.eliteSlots.forEach(es => { if (es.mercenary) body.appendChild(buildMercCard(es.mercenary, true)); });
         coreParsed.mercs.forEach(m => { if (!eliteMercIds.has(m.id)) body.appendChild(buildMercCard(m, false)); });
         row.appendChild(header);
@@ -438,7 +436,7 @@ function renderMercenaries(coreData, usolData, usolAvailable, usolMaintenanceEnd
         header.appendChild(_h('img', {src: 'factions/usol_faction-96x96.png', alt: 'USOL'}));
         const body = document.createElement('div');
         body.className = 'merc-market-body';
-        header.addEventListener('click', () => { header.classList.toggle('expanded'); body.classList.toggle('expanded'); });
+        rememberDisclosure(header, body, { id: 'usolMercenaries', headerClass: 'expanded', bodyClass: 'expanded' });
         usolParsed.eliteSlots.forEach(es => { if (es.mercenary) body.appendChild(buildMercCard(es.mercenary, true)); });
         usolParsed.mercs.forEach(m => { if (!eliteMercIds.has(m.id)) body.appendChild(buildMercCard(m, false)); });
         row.appendChild(header);

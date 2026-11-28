@@ -1,13 +1,19 @@
 import { el } from './dom-helpers.js';
-import { inventoryName, matchingInventoryRules, currentInventoryRules } from '../shared/inventory-protection.js';
+import { inventoryName, matchingInventoryRules, currentInventoryRules, effectiveInventoryRules } from '../shared/inventory-protection.js';
+import { DRONE_CONSTRUCTION_ITEMS, DRONE_PROTECTION_KEYS, hasUnlockedDrone } from '../shared/drone-construction-protection.js';
+import { createInventoryItemPicker, inventoryItemIcon } from './inventory-item-picker.js';
 
 let rules = [];
 let stash = [];
 let revision = 0;
 let writes = Promise.resolve();
 let editingRule = null;
-let pickerButtons = [];
-let pickerFilter = '';
+const droneProtection = {};
+const droneKeysChanged = new Set();
+let droneLoaded = false;
+let droneSaving = false;
+const droneToggle = document.getElementById('protectDroneConstructionItems');
+const droneStatus = document.getElementById('droneConstructionProtectionStatus');
 const form = document.getElementById('inventoryRuleForm');
 const nameInput = document.getElementById('protectedItemName');
 const mode = document.getElementById('protectedItemMode');
@@ -16,57 +22,31 @@ const list = document.getElementById('inventoryProtectionRules');
 const status = document.getElementById('inventoryRuleStatus');
 const saveButton = document.getElementById('saveInventoryRule');
 const cancelButton = document.getElementById('cancelInventoryRuleEdit');
-const picker = document.getElementById('protectedItemPicker');
-const browse = document.getElementById('protectedItemBrowse');
-const choices = document.getElementById('protectedItemChoices');
+const itemPicker = createInventoryItemPicker({
+    picker: document.getElementById('protectedItemPicker'), input: nameInput,
+    browse: document.getElementById('protectedItemBrowse'), choices: document.getElementById('protectedItemChoices'),
+    getItems: () => [...stash, ...rules], emptyText: 'No matching items. You can type a name to add a rule.'
+});
 
 function sameRule(a, b) {
     return b && inventoryName(a) === inventoryName(b);
 }
 
 function itemIcon(name) {
-    const icon = el('span', { className: 'inventory-choice-icon', 'aria-hidden': 'true' });
-    const item = [...stash, ...rules].find(item => item.imageUrl && inventoryName(item) === inventoryName({ name }));
-    if (item) icon.appendChild(el('img', { src: item.imageUrl, alt: '', loading: 'lazy', decoding: 'async',
-        onerror: () => { icon.textContent = '📦'; } }));
-    else icon.textContent = '📦';
-    return icon;
-}
-
-function showChoices(filter = '') {
-    pickerFilter = filter;
-    const names = [...new Set([...stash, ...rules].map(item => item.name).filter(Boolean))]
-        .sort((a, b) => a.localeCompare(b)).filter(name => inventoryName({ name }).includes(filter.toLocaleLowerCase()));
-    pickerButtons = names.map((name, index) => el('button', { type: 'button', role: 'option',
-        'aria-selected': String(name === nameInput.value),
-        onclick: () => { nameInput.value = name; closeChoices(); nameInput.focus(); },
-        onkeydown: event => {
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                event.preventDefault(); pickerButtons[(index + (event.key === 'ArrowDown' ? 1 : names.length - 1)) % names.length].focus();
-            } else if (event.key === 'Escape') { event.preventDefault(); closeChoices(); nameInput.focus(); }
-        } }, itemIcon(name), el('span', { className: 'inventory-choice-name' }, name)));
-    choices.replaceChildren(...pickerButtons);
-    if (!names.length) choices.appendChild(el('div', { className: 'helper-panel-note' }, 'No matching items. You can type a name to add a rule.'));
-    choices.hidden = false;
-    nameInput.setAttribute('aria-expanded', 'true'); browse.setAttribute('aria-expanded', 'true');
-}
-
-function closeChoices() {
-    choices.hidden = true;
-    nameInput.setAttribute('aria-expanded', 'false'); browse.setAttribute('aria-expanded', 'false');
+    return inventoryItemIcon(name, [...stash, ...rules]);
 }
 
 function resetEditor() {
     editingRule = null; nameInput.value = ''; mode.value = 'all'; minimum.value = '1';
     minimum.hidden = true; minimum.required = false; saveButton.textContent = 'Save rule'; cancelButton.hidden = true;
-    closeChoices();
+    itemPicker.close();
 }
 
 function editRule(rule) {
     editingRule = { ...rule }; nameInput.value = rule.name || ''; mode.value = rule.minimum == null ? 'all' : 'minimum';
     minimum.value = String(rule.minimum ?? 1); minimum.hidden = mode.value !== 'minimum'; minimum.required = !minimum.hidden;
     saveButton.textContent = 'Save changes'; cancelButton.hidden = false;
-    closeChoices(); form.scrollIntoView?.({ block: 'nearest' }); nameInput.focus();
+    itemPicker.close(); form.scrollIntoView?.({ block: 'nearest' }); nameInput.focus();
     status.textContent = 'Editing protection for ' + rule.name + '.';
 }
 
@@ -90,8 +70,9 @@ export function inventoryKeepMinimum(item) {
 }
 
 export function inventoryProtectionLabel(item) {
-    const matching = matchingInventoryRules(item, rules);
+    const matching = matchingInventoryRules(item, effectiveInventoryRules({ ...droneProtection, protectedInventoryRules: rules }));
     if (!matching.length) return '';
+    if (matching.some(rule => rule.source === 'drone-construction')) return '🔒 Kept for drone construction';
     if (matching.some(rule => rule.minimum == null)) return '🔒 Protected from automatic selling';
     return '🔒 Keeping at least ' + Math.max(...matching.map(rule => rule.minimum)) + ' copies';
 }
@@ -109,11 +90,14 @@ export function saveInventoryProtection(item, count = null, previous = null) {
 
 export function updateProtectedStash(items = []) {
     stash = items;
-    if (!choices.hidden) showChoices(pickerFilter);
     renderRules();
 }
 
 function renderRules() {
+    itemPicker.refresh();
+    renderDroneProtection();
+    document.getElementById('droneConstructionItems').replaceChildren(...DRONE_CONSTRUCTION_ITEMS.map(name =>
+        el('li', null, itemIcon(name), name)));
     list.replaceChildren(...rules.map(rule => {
         const label = rule.minimum == null ? 'Keep all copies' : 'Keep at least ' + rule.minimum;
         return el('div', { className: 'inventory-protection-rule' },
@@ -131,14 +115,33 @@ function renderRules() {
     if (!rules.length) list.appendChild(el('p', { className: 'helper-panel-note' }, 'No rules yet. Use Keep all or Keep qty in My Stash, or add a rule above.'));
 }
 
-browse.addEventListener('click', () => { if (choices.hidden || pickerFilter) showChoices(); else closeChoices(); });
-nameInput.addEventListener('input', () => showChoices(nameInput.value.trim()));
-nameInput.addEventListener('keydown', event => {
-    if (event.key === 'ArrowDown') { event.preventDefault(); showChoices(); pickerButtons[0]?.focus(); }
-    else if (event.key === 'Escape') closeChoices();
+function renderDroneProtection() {
+    const unlocked = hasUnlockedDrone(droneProtection);
+    droneToggle.checked = droneProtection.protectDroneConstructionItems === true;
+    droneToggle.disabled = !droneLoaded || droneSaving || unlocked;
+    droneStatus.textContent = unlocked ? 'Drone already unlocked' : !droneLoaded ? 'Loading…'
+        : droneToggle.checked ? 'Protecting all copies until your drone is unlocked' : 'Drone construction protection is off';
+}
+
+droneToggle.addEventListener('change', async () => {
+    if (!droneLoaded || droneSaving || hasUnlockedDrone(droneProtection)) return;
+    const previous = droneProtection.protectDroneConstructionItems;
+    const enabled = droneToggle.checked;
+    droneKeysChanged.add('protectDroneConstructionItems');
+    droneProtection.protectDroneConstructionItems = enabled;
+    droneSaving = true;
+    renderDroneProtection();
+    try { await chrome.storage.local.set({ protectDroneConstructionItems: enabled }); }
+    catch {
+        droneProtection.protectDroneConstructionItems = previous;
+        droneStatus.textContent = 'Could not save drone protection. Try again.';
+    } finally {
+        droneSaving = false;
+        droneToggle.checked = droneProtection.protectDroneConstructionItems === true;
+        droneToggle.disabled = hasUnlockedDrone(droneProtection);
+    }
 });
-document.addEventListener('pointerdown', event => { if (!picker.contains(event.target)) closeChoices(); });
-picker.addEventListener('focusout', event => { if (!picker.contains(event.relatedTarget)) closeChoices(); });
+
 cancelButton.addEventListener('click', () => { resetEditor(); status.textContent = ''; });
 mode.addEventListener('change', () => { minimum.hidden = mode.value !== 'minimum'; minimum.required = !minimum.hidden; });
 form.addEventListener('submit', async event => {
@@ -156,7 +159,16 @@ function loadRules(saved) {
     renderRules();
     if (rules.length !== (saved || []).length) updateRules(current => current);
 }
-chrome.storage.local.get('protectedInventoryRules').then(saved => { if (!revision) loadRules(saved.protectedInventoryRules); });
+chrome.storage.local.get(['protectedInventoryRules', ...DRONE_PROTECTION_KEYS]).then(saved => {
+    for (const key of DRONE_PROTECTION_KEYS) if (!droneKeysChanged.has(key)) droneProtection[key] = saved[key];
+    droneLoaded = true;
+    if (!revision) loadRules(saved.protectedInventoryRules);
+    else renderDroneProtection();
+}).catch(() => { droneStatus.textContent = 'Could not load drone protection. Reopen the helper to retry.'; });
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.protectedInventoryRules) { revision++; loadRules(changes.protectedInventoryRules.newValue); }
+    if (area === 'local' && DRONE_PROTECTION_KEYS.some(key => changes[key])) {
+        for (const key of DRONE_PROTECTION_KEYS) if (changes[key]) { droneKeysChanged.add(key); droneProtection[key] = changes[key].newValue; }
+        renderDroneProtection();
+    }
 });

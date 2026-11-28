@@ -3,12 +3,14 @@
 const themeToggleBtn = document.getElementById('themeToggleBtn');
 const themeDropdown = document.getElementById('themeDropdown');
 const themeOptions = themeDropdown.querySelectorAll('.theme-option');
+const themes = new Set([...themeOptions].map(option => option.dataset.theme));
+let revision = 0;
 
 function applyTheme(themeName) {
-    document.body.classList.forEach(cls => { if (cls.startsWith('theme-')) document.body.classList.remove(cls); });
-    if (themeName) {
-        document.body.classList.add('theme-' + themeName);
-    }
+    revision++;
+    if (!themes.has(themeName)) themeName = 'default';
+    [...document.body.classList].filter(cls => cls.startsWith('theme-')).forEach(cls => document.body.classList.remove(cls));
+    document.body.classList.add('theme-' + themeName);
 
     themeOptions.forEach(opt => {
         opt.classList.toggle('active', opt.dataset.theme === themeName);
@@ -16,8 +18,13 @@ function applyTheme(themeName) {
 }
 
 // Load saved theme immediately
+const initialRevision = revision;
 chrome.storage.sync.get('selectedTheme', (data) => {
-    applyTheme(data.selectedTheme || 'default');
+    if (revision === initialRevision) applyTheme(data?.selectedTheme);
+});
+// Side panels can stay open while another popup changes the saved theme.
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'sync' && changes.selectedTheme) applyTheme(changes.selectedTheme.newValue);
 });
 
 themeToggleBtn.addEventListener('click', (e) => {

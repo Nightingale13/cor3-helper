@@ -11,8 +11,9 @@
         <h3><svg width="20" height="20" viewBox="0 0 150 150" fill="none" xmlns="http://www.w3.org/2000/svg" style="vertical-align:bottom;margin-right:4px;"><path d="M75 0C33.5752 0 0 33.5752 0 75C0 116.425 33.5752 150 75 150C116.425 150 150 116.425 150 75C150 33.5752 116.425 0 75 0ZM40.7212 84.9165L65.6992 109.894C67.3483 111.544 69.5251 112.445 71.8338 112.445H78.1882C80.5189 112.445 82.6957 111.544 84.3228 109.894L106.882 87.3351C108.641 85.5761 110.994 84.5866 113.5 84.5866C116.007 84.5866 118.338 85.5541 120.119 87.3351L121.68 88.8962C123.439 90.6552 124.428 93.0079 124.428 95.5145C124.428 98.0211 123.461 100.352 121.68 102.133L102.704 121.108C100.88 122.933 98.4828 123.835 96.0862 123.835C93.6895 123.835 91.2929 122.933 89.4679 121.108L89.314 120.954C87.6649 119.305 85.4881 118.404 83.1794 118.404H66.7546C64.4239 118.404 62.2471 119.305 60.6201 120.954L60.4881 121.086C56.8382 124.736 50.9235 124.736 47.2735 121.086L28.2982 102.111C26.5391 100.352 25.5497 97.9991 25.5497 95.4925C25.5497 92.9859 26.5171 90.6552 28.2982 88.8742L29.6614 87.511C31.3105 85.8619 32.212 83.6851 32.212 81.3764V68.6895C32.212 66.3588 31.3105 64.1821 29.6614 62.555L28.2982 61.1917C26.5391 59.4327 25.5497 57.08 25.5497 54.5734C25.5497 52.0668 26.5171 49.7362 28.2982 47.9552L47.2735 28.9798C50.9235 25.3298 56.8382 25.3298 60.4881 28.9798L60.6201 29.1117C62.2691 30.7608 64.4459 31.6623 66.7546 31.6623H83.1794C85.5101 31.6623 87.6869 30.7608 89.314 29.1117L89.4679 28.9578C93.1178 25.3078 99.0325 25.3078 102.682 28.9578L121.658 47.9332C123.417 49.6922 124.406 52.0449 124.406 54.5515C124.406 57.0581 123.439 59.3887 121.658 61.1698L120.097 62.7309C118.338 64.4899 115.985 65.4793 113.478 65.4793C110.972 65.4793 108.641 64.5119 106.86 62.7309L84.3448 40.1715C82.6957 38.5224 80.5189 37.6209 78.2102 37.6209H71.8558C69.5251 37.6209 67.3483 38.5224 65.7212 40.1715L40.7212 65.1495C39.0721 66.7986 38.1706 68.9754 38.1706 71.2841V78.7819C38.1706 81.0906 39.0721 83.2894 40.7212 84.9165Z" fill="#76C1D1"/></svg> COR3 Helper</h3>
         <div class="header-btns">
             <button class="header-icon-btn" id="popOutBtn" title="Open in separate window"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></button>
-            <button class="header-icon-btn" id="sidePanelBtn" title="Open as side panel"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg></button>
+            <button class="header-icon-btn" id="sidePanelBtn" title="Open as side panel.&#10;To open on the left: Chrome Settings → Appearance → Side panel → Left." aria-label="Open as side panel"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg></button>
             <button class="header-icon-btn" id="refreshAllBtn" title="Refresh all data">🔄</button>
+            <button class="header-icon-btn" id="copyAllLogsBtn" title="Copy all plugin logs to clipboard" aria-label="Copy all plugin logs">📋</button>
             <button class="header-icon-btn" id="themeToggleBtn" title="Change theme">🎨</button>
         </div>
         <div class="theme-dropdown" id="themeDropdown">
@@ -249,14 +250,15 @@
     </details>
 
     <!-- Auto Job Solver Section -->
-    <div class="auto-jobs-section" id="autoJobSolverSection" style="display:none;">
-        <div class="section-title">
-            <span>🤖 Auto Job Solver</span>
-            <div style="display:flex;gap:4px;">
-                <button id="copyAllLogsBtn" class="refresh-btn-small" title="Copy all debug logs to clipboard">📋</button>
+    <details class="auto-jobs-section helper-panel" id="autoJobSolverSection" style="display:none;" open>
+        <summary class="section-title expandable-header">
+            <span class="expand-arrow-sub" aria-hidden="true">▶</span>
+            <span class="panel-heading-label">🤖 Auto Job Solver</span>
+            <span class="panel-heading-actions">
+                <button id="copyAutoJobsLogsBtn" class="refresh-btn-small feature-copy-logs" title="Copy Auto Jobs logs only" aria-label="Copy Auto Jobs logs only">📋</button>
                 <button id="refreshAutoJobsBtn" class="refresh-btn-small" title="Refresh job data">🔄</button>
-            </div>
-        </div>
+            </span>
+        </summary>
         <!-- Market Tabs -->
         <div class="auto-jobs-tabs">
             <button class="auto-jobs-tab active" data-market="home" id="autoJobsTabHome">🏠 HOME</button>
@@ -311,13 +313,15 @@
                 <div style="color:var(--text-dim);">No logs yet.</div>
             </div>
         </div>
-    </div>
+    </details>
 
     <!-- Auto Valuable Seller Section -->
-    <div class="valuable-section" id="autoValuableSellerSection" style="display:none;">
-        <div class="section-title">
-            <span>💎 Auto Valuable Seller</span>
-        </div>
+    <details class="valuable-section helper-panel" id="autoValuableSellerSection" style="display:none;" open>
+        <summary class="section-title expandable-header">
+            <span class="expand-arrow-sub" aria-hidden="true">▶</span>
+            <span class="panel-heading-label">💎 Auto Valuable Seller</span>
+            <button id="copyValuableLogsBtn" class="refresh-btn-small feature-copy-logs" title="Copy Auto Valuable Seller logs only" aria-label="Copy Auto Valuable Seller logs only">📋</button>
+        </summary>
         <!-- Tabs -->
         <div class="valuable-tabs">
             <button class="valuable-tab active" data-vtab="servers" id="valuableTabServers">
@@ -335,20 +339,29 @@
         </div>
         <!-- Servers With Valuables -->
         <div class="valuable-tab-content active" id="valuableContentServers">
-            <div class="auto-jobs-no-jobs">No valuable data yet. Click "Start Valuable Search" to scan servers.</div>
+            <div class="auto-jobs-no-jobs">Scan servers to see known valuables.</div>
         </div>
         <!-- Downloads Folder -->
         <div class="valuable-tab-content" id="valuableContentDownloads">
-            <div class="auto-jobs-no-jobs">No download data yet. Click "Start Valuable Search" to scan.</div>
+            <div class="auto-jobs-no-jobs">Scan to see downloaded valuables and market offers.</div>
         </div>
         <!-- Maintenance Tracker -->
         <div class="valuable-tab-content" id="valuableContentMaintenance">
-            <div class="auto-jobs-no-jobs">Run "Start Valuable Search" to see the maintenance status of servers. If no servers are shown after the search, there is no upcoming or active maintenance.</div>
+            <div class="auto-jobs-no-jobs">Scan servers to refresh maintenance times.</div>
         </div>
-        <!-- Start Valuable Seller Button -->
-        <button class="valuable-btn start" id="valuableSellerBtn">▶ Start Valuable Seller</button>
-        <!-- Start Valuable Search Button -->
-        <button class="valuable-btn start" id="valuableSearchBtn">▶ Start Valuable Search</button>
+        <!-- Valuable actions -->
+        <label class="valuable-job-protection" for="valuableJobProtection">Job protection
+            <select id="valuableJobProtection"><option value="off">Off</option><option value="taken" selected>Protect taken jobs</option><option value="all">Protect all unfinished jobs</option></select>
+        </label>
+        <button class="valuable-btn start" id="valuableSearchBtn" aria-describedby="valuableScanNote">Scan servers</button>
+        <p class="helper-panel-note" id="valuableScanNote">Shows known valuable files and logs without starting server maintenance.</p>
+        <button class="valuable-btn start" id="valuableSellerBtn" aria-describedby="valuableSellNote">Collect &amp; sell all</button>
+        <p class="helper-panel-note" id="valuableSellNote">Searches, downloads and sells valuables to reachable buyers. <strong class="maintenance-warning">Searches start or shorten maintenance timers.</strong> Scanning first is optional.</p>
+        <div class="valuable-run-progress" id="valuableRunProgress" role="status" aria-live="polite" hidden>
+            <div id="valuableRunProgressTitle"></div>
+            <progress id="valuableRunProgressBar" max="100" aria-label="Valuable seller run progress"></progress>
+            <div id="valuableRunProgressMessage"></div>
+        </div>
         <!-- Debug Console Toggle -->
         <div class="auto-decrypt-row" style="margin-top:8px;">
             <span class="decrypt-label" style="font-size:10px;">🖥️ Debug Console</span>
@@ -366,11 +379,11 @@
                 <div style="color:var(--text-dim);">No logs yet.</div>
             </div>
         </div>
-    </div>
+    </details>
 
     <!-- Markets -->
     <details class="section helper-panel" id="marketsSection" style="display:none;">
-        <summary class="section-title">🏪 Markets</summary>
+        <summary class="section-title expandable-header"><span class="expand-arrow-sub" aria-hidden="true">▶</span><span>🏪 Markets</span></summary>
         <div class="sub-section">
             <div class="market-sub-header">
                 <span class="market-sub-label" id="coreMarketLabel">Market-1</span>
@@ -425,14 +438,16 @@
 
     <!-- Expeditions (contains active expeditions, decisions, inventory, mercenaries) -->
     <div class="section">
-        <div class="section-title">
-            <div>
+        <details class="helper-panel" id="expeditionsSection" open>
+        <summary class="section-title expandable-header">
+            <span class="expand-arrow-sub" aria-hidden="true">▶</span>
+            <span>
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 20 20" fill="none" data-sentry-element="Icon" data-sentry-component="getTabBarIcon" data-sentry-source-file="get-tab-bar-icon.tsx" style="vertical-align: -4px;">
                     <path d="M17.2203 13.9921L16.9063 13.5136L16.5176 12.9156L16.3084 12.6016C16.1738 12.3973 16.0293 12.2727 15.8749 12.2278C15.7254 12.1779 15.5609 12.1605 15.3816 12.1755H13.8792L10.9044 15.1434H13.5204L13.7895 14.8967L14.7761 13.9921H17.2203ZM1.40447 16.1003L1.39699 16.1078L1.28487 16.2722L1.14286 16.4965C0.853852 16.9949 1.00334 17.2665 1.59133 17.3113H18.4087C18.9967 17.2665 19.1461 16.9949 18.8571 16.4965L18.7899 16.3844L18.7674 16.3619L18.7151 16.2722L18.7076 16.2573L18.6778 16.2124L18.6628 16.1975L18.1919 15.4798L18.1022 15.3452L17.8182 14.9041H15.2545L13.9913 16.0554H6.02362L4.76045 14.9041H2.18928L1.52405 15.9134L1.48667 15.9807L1.40447 16.1003ZM4.12513 12.2278C3.99059 12.2627 3.86601 12.3624 3.75141 12.5268L3.70656 12.5792L2.78723 13.9921H5.23881L6.22544 14.8967L6.49451 15.1434H9.08811L8.84147 14.8967L6.12079 12.1755H4.61845C4.43905 12.1605 4.27462 12.1779 4.12513 12.2278ZM14.2903 4.05674C14.2953 3.21445 13.8518 2.75844 12.9598 2.68866H7.06257C6.1706 2.75844 5.72462 3.21445 5.72464 4.05674V10.0374L6.63653 10.9494L6.87571 11.1887L7.74272 12.0484L9.55154 13.8501V13.8575L10 14.2986L10.4485 13.8575L12.2647 12.0484L13.2812 11.0391L14.2903 10.0374V4.05674ZM7.77263 7.57037L6.77105 7.12182L9.0059 6.12754L10.0075 3.88479L11.009 6.12754L13.2439 7.12182L12.2423 7.57037L11.009 8.12358L10.0075 10.3588L9.0059 8.12358L7.77263 7.57037Z" fill="rgba(118, 193, 209, 1)"></path>
                 </svg>
                 Expeditions
-            </div>
-        </div>
+            </span>
+        </summary>
 
         <!-- Active Expeditions -->
         <div class="market-sub-header">
@@ -448,6 +463,7 @@
         </div>
         <div class="last-updated" id="expeditionLastUpdated"></div>
         <div id="expeditionInfoContainer"><div class="no-decisions">No expedition data yet.</div></div>
+        </details>
 
         <!-- Expedition Decisions (expandable) -->
         <div class="expandable-header" id="decisionsSectionToggle">
@@ -640,12 +656,21 @@
             <details class="inventory-subsection" id="inventoryProtectionSection">
                 <summary class="expandable-header"><span class="expand-arrow-sub">▶</span><span class="market-sub-label">🔒 Protected Inventory</span></summary>
                 <p class="helper-panel-note">Keep items safe from automatic stash selling. Rules also apply to new copies. You can still sell items manually.</p>
+                <div class="seller-toggle-row">
+                    <label for="protectDroneConstructionItems">Protect drone construction items</label>
+                    <label class="alarm-toggle-switch"><input type="checkbox" id="protectDroneConstructionItems" disabled aria-describedby="droneConstructionProtectionStatus"><span class="slider-track"></span></label>
+                </div>
+                <p class="helper-panel-note" id="droneConstructionProtectionStatus" role="status">Loading…</p>
+                <details class="drone-construction-items" id="droneConstructionItemsSection">
+                    <summary class="expandable-header"><span class="expand-arrow-sub" aria-hidden="true">▶</span><span class="market-sub-label">Drone construction items</span></summary>
+                    <ul id="droneConstructionItems"></ul>
+                </details>
                 <form id="inventoryRuleForm" class="inventory-rule-form">
                     <label for="protectedItemName">Item name</label>
                     <div class="inventory-item-picker" id="protectedItemPicker">
                         <div class="inventory-picker-input">
                             <input id="protectedItemName" role="combobox" aria-autocomplete="list" aria-controls="protectedItemChoices" aria-expanded="false" autocomplete="off" placeholder="Choose or type an item name" required maxlength="160">
-                            <button id="protectedItemBrowse" type="button" class="refresh-btn-small" aria-label="Show all item names" aria-controls="protectedItemChoices" aria-expanded="false">▾</button>
+                            <button id="protectedItemBrowse" type="button" class="refresh-btn-small inventory-picker-browse" aria-label="Show all item names" aria-controls="protectedItemChoices" aria-expanded="false">▾</button>
                         </div>
                         <div id="protectedItemChoices" class="inventory-item-choices" role="listbox" aria-label="Item names" hidden></div>
                     </div>
@@ -658,6 +683,41 @@
                 </form>
                 <div id="inventoryProtectionRules"></div>
                 <p class="helper-panel-note" id="inventoryRuleStatus" role="status"></p>
+            </details>
+            <details class="inventory-subsection" id="inventoryAutoSellerSection">
+                <summary class="expandable-header"><span class="expand-arrow-sub">▶</span><span class="market-sub-label">💰 Inventory Auto Seller</span></summary>
+                <form id="sellerForm" class="inventory-rule-form seller-rule-form">
+                    <label for="sellerRuleMode">Selling option</label>
+                    <select id="sellerRuleMode" aria-label="Selling option"></select>
+                    <label id="sellerValueField">Sell price under (CR per item)<input id="sellerRuleValue" type="number" min="0.01" step="any" value="400"></label>
+                    <div id="sellerNameField" hidden>
+                        <label for="sellerRuleName">Item name</label>
+                        <div class="inventory-item-picker" id="sellerItemPicker">
+                            <div class="inventory-picker-input">
+                                <input id="sellerRuleName" role="combobox" aria-autocomplete="list" aria-controls="sellerItemChoices" aria-expanded="false" autocomplete="off" maxlength="160" placeholder="Choose or type an item name">
+                                <button id="sellerItemBrowse" type="button" class="refresh-btn-small inventory-picker-browse" aria-label="Show all item names" aria-controls="sellerItemChoices" aria-expanded="false">▾</button>
+                            </div>
+                            <div id="sellerItemChoices" class="inventory-item-choices" role="listbox" aria-label="Item names" hidden></div>
+                        </div>
+                    </div>
+                    <label id="sellerRarityField" hidden>Rarity<select id="sellerRuleRarity"></select></label>
+                    <label id="sellerKeepField" hidden><span id="sellerKeepLabel">Keep at least</span><input id="sellerRuleKeep" type="number" min="0" max="9999999" step="1" value="10" aria-describedby="sellerKeepMatches"><span id="sellerKeepMatches" class="helper-panel-note" aria-live="polite"></span></label>
+                    <div class="seller-toggle-row">
+                        <label for="sellerRespectProtection">Respect Inventory Protection</label>
+                        <label class="alarm-toggle-switch"><input type="checkbox" id="sellerRespectProtection" checked aria-label="Respect Inventory Protection for every selling option"><span class="slider-track"></span></label>
+                    </div>
+                    <details class="seller-preview" id="sellerPreviewSection"><summary id="sellerPreviewSummary" aria-live="polite">0 of 0 items will be sold</summary><ul id="sellerPreviewItems"></ul></details>
+                    <button id="sellerRunButton" type="button" class="seller-run-button">Run seller</button>
+                </form>
+                <dialog id="sellerConfirmDialog" class="seller-confirm-dialog" aria-labelledby="sellerConfirmTitle">
+                    <h3 id="sellerConfirmTitle">Start selling?</h3>
+                    <p id="sellerConfirmSummary"></p>
+                    <div class="seller-confirm-actions">
+                        <button id="sellerConfirmCancel" type="button" autofocus>Cancel</button>
+                        <button id="sellerConfirmStart" type="button" class="danger">Start selling</button>
+                    </div>
+                </dialog>
+                <p class="helper-panel-note" id="sellerRunStatus" role="status"></p>
             </details>
             <div class="loadout-hw-info-overlay" id="inventoryInfoOverlay"></div>
             <div class="loadout-hw-info-popup" id="inventoryInfoPopup" role="dialog" aria-modal="true" aria-label="Item information" tabindex="-1"></div>
@@ -720,6 +780,13 @@
             <input type="text" id="loadoutSwSearch" class="loadout-search-input" placeholder="Search..." style="margin-bottom:6px;">
             <div id="loadoutSwContainer"><div class="no-decisions">No loadout data yet</div></div>
         </div>
+
+        <details class="loadout-presets" id="loadoutPresetsSection">
+            <summary class="market-sub-header expandable-header"><span class="expand-arrow-sub" aria-hidden="true">▶</span><span class="market-sub-label">⚡ Presets</span><span id="loadoutPresetReadiness" class="loadout-preset-readiness" role="status">Collecting specs…</span></summary>
+            <div id="loadoutPresetLoading" class="loadout-preset-loading"><span>Collecting specs…</span><progress aria-label="Collecting loadout specs"></progress></div>
+            <div id="loadoutPresetStatus" class="loadout-preset-status" role="status" aria-live="polite" hidden></div>
+            <div id="loadoutPresetsContainer" aria-busy="true"></div>
+        </details>
 
         <!-- System Overview -->
         <div class="market-sub-header">

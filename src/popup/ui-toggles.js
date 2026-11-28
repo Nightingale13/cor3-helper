@@ -1,5 +1,6 @@
 import { _h, _safeSetHtml } from './dom-helpers.js';
 import { getCor3Tab } from './utils.js';
+import { rememberExpansion } from './panel-collapse.js';
 
 const autoDecryptToggle = document.getElementById('autoDecryptToggle');
 const decryptStatus = document.getElementById('decryptStatus');
@@ -234,10 +235,14 @@ function initSecretFinder() {
 
 function initTogglesShowMore() {
     if (togglesShowMoreBtn && togglesExtra) {
-        togglesShowMoreBtn.addEventListener('click', () => {
-            const isHidden = togglesExtra.style.display === 'none';
-            togglesExtra.style.display = isHidden ? '' : 'none';
-            togglesShowMoreBtn.textContent = isHidden ? 'Show Less ▲' : 'Show More ▼';
+        rememberExpansion('togglesExtra', {
+            read: () => togglesExtra.style.display !== 'none',
+            apply: expanded => {
+                togglesExtra.style.display = expanded ? '' : 'none';
+                togglesShowMoreBtn.textContent = expanded ? 'Show Less ▲' : 'Show More ▼';
+                togglesShowMoreBtn.setAttribute('aria-expanded', String(expanded));
+            },
+            listen: save => togglesShowMoreBtn.addEventListener('click', () => save(togglesExtra.style.display === 'none'))
         });
     }
 }

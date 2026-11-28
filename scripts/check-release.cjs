@@ -29,7 +29,7 @@ const resources = [manifest.background.service_worker, manifest.action.default_p
     ...manifest.content_scripts.flatMap(script => script.js),
     ...manifest.web_accessible_resources.flatMap(entry => entry.resources)];
 function requireAsset(file) {
-    const full = path.resolve(root, 'dist', file);
+    const full = path.resolve(root, 'dist', file.split(/[?#]/)[0]);
     assert.ok(full.startsWith(path.join(root, 'dist') + path.sep), `Asset escapes dist: ${file}`);
     assert.ok(fs.existsSync(full), `Missing packaged asset: ${file}`);
 }

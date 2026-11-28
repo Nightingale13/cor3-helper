@@ -1,5 +1,6 @@
 // --- Expedition Info + Decisions (inline) ---
 import { getCor3Tab, formatTimeRemaining } from './utils.js';
+import { rememberDisclosure } from './panel-collapse.js';
 import { el, clearEl, noDataMsg } from './dom-helpers.js';
 import { updateExpeditionAlarmOptions } from './alarms.js';
 import { refreshAllTimestamps } from './timestamps.js';
@@ -22,10 +23,7 @@ let cachedDroneDecision = null;
 let cachedDroneDecisionError = null;
 let expeditionRenderId = 0;
 
-decisionsSectionToggle.addEventListener('click', () => {
-    decisionsSectionToggle.classList.toggle('open');
-    decisionsSectionBody.classList.toggle('open');
-});
+rememberDisclosure(decisionsSectionToggle, decisionsSectionBody);
 
 // On popup open: load cached expeditions (no WS requests)
 loadExpeditions();

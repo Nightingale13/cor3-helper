@@ -12,6 +12,28 @@ export function setupEngineRelay() {
     window.addEventListener('message', (event) => {
         if (event.source !== window) return;
         if (!isContextValid()) return;
+        if (event.data?.type === 'COR3_VALUABLE_RUN_PROGRESS') {
+            chrome.storage.local.set({ valuableRunProgress: event.data.progress });
+        }
+        if (event.data?.type === 'COR3_VALUABLE_CONTEXT') {
+            const requestId = event.data.requestId;
+            const includeHistory = event.data.includeCollectionHistory === true;
+            Promise.all([chrome.storage.local.get(['marketData', 'darkMarketData', 'soyuzMarketData', 'usolMarketData',
+                'autoJobsCompletedResults', 'valuableCollectionProgress', 'networkMapData', ...(includeHistory ? ['valuableServersData', 'maintenanceDiagnostics'] : [])]),
+                chrome.storage.sync.get(['valuableJobProtection', 'helperMode'])]).then(([local, sync]) => {
+                    const { maintenanceDiagnostics, ...snapshot } = local;
+                    const valuableMaintenanceFinished = {};
+                    for (const event of maintenanceDiagnostics?.events || []) if (event.kind === 'maintenance_finished' && event.serverId && Number.isFinite(event.at))
+                        valuableMaintenanceFinished[event.serverId] = Math.max(valuableMaintenanceFinished[event.serverId] || 0, event.at);
+                    if (isContextValid()) window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, data: { ...snapshot, ...sync, valuableMaintenanceFinished } }, '*');
+                });
+        }
+        if (event.data?.type === 'COR3_VALUABLE_PERSIST') {
+            const requestId = event.data.requestId;
+            chrome.storage.local.set({ valuableCollectionProgress: event.data.progress }).then(() => {
+                if (isContextValid()) window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, data: { saved: true } }, '*');
+            });
+        }
         if (event.data?.type === 'COR3_AUTOMATION_PROGRESS' && ['jobs', 'valuables'].includes(event.data.feature)) {
             const progress = event.data.progress;
             if (progress?.message) saveProgress(event.data.feature, progress.message, { name: progress.jobName, serverName: progress.serverName }, progress.nextAt, progress.at);

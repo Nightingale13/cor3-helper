@@ -1,5 +1,6 @@
 import { _h, _noData, _clearEl, _safeSetHtml } from './dom-helpers.js';
 import { getCor3Tab, waitForStorageKey, formatTimeAgo } from './utils.js';
+import { rememberDisclosure } from './panel-collapse.js';
 import { refreshAllTimestamps } from './timestamps.js';
 import { combinedExpeditionHistory } from '../shared/drone-history.js';
 import { createLootTierResolver } from '../shared/loot-tier.js';
@@ -13,10 +14,7 @@ const archivedExpSectionBody = document.getElementById('archivedExpSectionBody')
 const archivedExpContainer = document.getElementById('archivedExpContainer');
 const refreshArchivedBtn = document.getElementById('refreshArchivedBtn');
 
-archivedExpSectionToggle.addEventListener('click', () => {
-    archivedExpSectionToggle.classList.toggle('open');
-    archivedExpSectionBody.classList.toggle('open');
-});
+rememberDisclosure(archivedExpSectionToggle, archivedExpSectionBody);
 
 async function requestArchivedExpeditions() {
     archivedExpContainer.replaceChildren(_noData('Loading archived expeditions...'));
@@ -122,12 +120,8 @@ function renderArchivedExpeditions(data, resolveTier) {
         archivedExpContainer.appendChild(card);
     }
     archivedExpContainer.querySelectorAll('.expandable-header').forEach(hdr => {
-        hdr.addEventListener('click', () => {
-            hdr.classList.toggle('open');
-            const targetId = hdr.getAttribute('data-expand');
-            const body = document.getElementById(targetId);
-            if (body) body.classList.toggle('openExtended');
-        });
+        const id = hdr.getAttribute('data-expand');
+        rememberDisclosure(hdr, document.getElementById(id), { id, bodyClass: 'openExtended' });
     });
 }
 

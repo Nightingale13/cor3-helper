@@ -8,6 +8,10 @@ import { setAutoRefreshSettings } from './auto-refresh.js';
 import { requestDroneDecision } from './drone.js';
 import { checkAutoChooseFromContent, requestMercenaryDecision } from './auto-choose.js';
 import { checkAutoDailyHack } from './daily-hack.js';
+import { startInventoryAutoSeller, stopInventoryAutoSeller } from './inventory-auto-seller.js';
+import { applyManualLoadoutPreset } from './loadout-presets.js';
+import { flushMaintenanceDiagnostics } from './maintenance-diagnostics.js';
+import { flushMarketDiagnostics } from './market-diagnostics.js';
 import { setMarketRefreshInProgress, setAutoUpdateMarketsLastRefresh, setAutoJobsActive, _marketRefreshInProgress, _autoUpdateMarketsLastRefresh, queueMarketRefresh } from './auto-update-markets.js';
 import {
     injectDecryptSolver, stopDecryptSolver,
@@ -47,7 +51,10 @@ export function setupMessageListener() {
         if (event.source === window && ['COR3_VALUABLE_DONE', 'COR3_VALUABLE_FORCE_MAINT_DONE'].includes(event.data?.type)) valuableStarted = false;
     });
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-        if (request.action === 'cor3Ping') {
+        if (request.action === 'flushMaintenanceDiagnostics') {
+            Promise.all([flushMaintenanceDiagnostics(), flushMarketDiagnostics()]).then(() => sendResponse({ success: true }), error => sendResponse({ success: false, error: error.message }));
+            return true;
+        } else if (request.action === 'cor3Ping') {
             sendResponse({ ready: window.__cor3ContentBootstrap?.ready === true });
         } else if (request.action === 'restoreGameConnection') {
             if (request.initialFetchDone) {
@@ -103,6 +110,11 @@ export function setupMessageListener() {
         } else if (request.action === "requestLoadout") {
             window.postMessage({ type: 'COR3_REQUEST_LOADOUT' }, '*');
             sendResponse({ success: true });
+        } else if (request.action === 'applyLoadoutPreset') {
+            applyManualLoadoutPreset(request.ability, request.target, request.targets).then(sendResponse);
+            return true;
+        } else if (['equipHardware', 'equipSoftware', 'unequipSoftware'].includes(request.action) && getAutomationActive()?.type === 'loadout-preset') {
+            sendResponse({ success: false, error: 'Wait for the preset to finish applying' });
         } else if (request.action === "equipHardware") {
             window.postMessage({ type: 'COR3_EQUIP_HARDWARE', moduleConfigId: request.moduleConfigId }, '*');
             sendResponse({ success: true });
@@ -132,6 +144,10 @@ export function setupMessageListener() {
         } else if (request.action === "leaveStash") {
             window.postMessage({ type: 'COR3_LEAVE_STASH' }, '*');
             sendResponse({ success: true });
+        } else if (request.action === 'runInventoryAutoSeller' || request.action === 'stopInventoryAutoSeller') {
+            const action = request.action === 'runInventoryAutoSeller' ? startInventoryAutoSeller : stopInventoryAutoSeller;
+            action().then(sendResponse).catch(error => sendResponse({ success: false, error: error.message }));
+            return true;
         } else if (request.action === "sellItem") {
             window.postMessage({ type: 'COR3_SELL_ITEM', itemId: request.itemId, quantity: request.quantity || 1 }, '*');
             sendResponse({ success: true });
@@ -362,7 +378,7 @@ export function setupMessageListener() {
                 try {
                     await injectAutoValuableSeller();
                     if (generation !== valuableGeneration) return;
-                    await chrome.storage.local.set({ valuableSearchRunning: true });
+                    await chrome.storage.local.set({ valuableSearchRunning: true, valuableRunProgress: null });
                     if (generation !== valuableGeneration) return;
                     valuableStarted = true;
                     window.postMessage({ type: 'COR3_VALUABLE_START_SEARCH' }, '*');
@@ -376,21 +392,17 @@ export function setupMessageListener() {
             sendResponse({ success: true, queueResult: result });
         } else if (request.action === "startValuableSeller") {
             ensureAntiAfkEnabled();
-            const selServers = request.selectedServers || [];
-            const selDownloads = request.selectedDownloads || [];
             const generation = valuableGeneration;
             const result = _automationEnqueue('auto-valuable', async () => {
                 const active = getAutomationActive();
                 try {
                     await injectAutoValuableSeller();
                     if (generation !== valuableGeneration) return;
-                    await chrome.storage.local.set({ valuableSellerRunning: true });
+                    await chrome.storage.local.set({ valuableSellerRunning: true, valuableRunProgress: null });
                     if (generation !== valuableGeneration) return;
                     valuableStarted = true;
                     window.postMessage({
-                        type: 'COR3_VALUABLE_START_SELLER',
-                        selectedServers: selServers,
-                        selectedDownloads: selDownloads
+                        type: 'COR3_VALUABLE_START_SELLER'
                     }, '*');
                 } finally {
                     if (!valuableStarted && getAutomationActive() === active) {

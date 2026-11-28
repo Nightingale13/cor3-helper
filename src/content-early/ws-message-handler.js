@@ -4,7 +4,7 @@ import {
     setTokenExpiredFlag, bumpMarketRefreshAbortId,
     USOL_MARKET_ID, markMarketReachable, invalidateMarketBlockage
 } from './state.js';
-import { HOME_SERVER_ID, MARKET_SERVER_IDS } from '../shared/server-constants.js';
+import { HOME_SERVER_ID, MARKET_IDS, MARKET_SERVER_IDS } from '../shared/server-constants.js';
 import { marketRouteBlocker } from '../shared/market-reachability.js';
 import { handleDroneMessage } from './drone.js';
 import { relayJobMarketRead } from './job-markets.js';
@@ -13,6 +13,13 @@ import { queueRetryOp, humanDelay, noteServerRateLimit } from './ws-send.js';
 import { isRateLimitError } from '../shared/automation-recovery.js';
 import { recordGameVersion } from './game-versions.js';
 import { mercenaryDecisions } from '../shared/mercenary-decisions.js';
+import { validLoadoutSnapshot } from '../shared/loadout-client.js';
+import { captureDesktopRoot } from './desktop-root.js';
+import { valuableSaleActivity } from '../shared/valuable-sale-activity.js';
+import { reportActivity } from '../shared/activity-event.js';
+import { observeCreditBalance } from './credit-balance.js';
+import { observeMaintenanceReply } from './maintenance-diagnostics.js';
+import { marketReadContext } from './background-market-reads.js';
 
 // Forward declaration — set by index.js after market-requests is loaded
 let __cor3PostUnreachable = null;
@@ -40,15 +47,48 @@ export function handleWsMessage(rawData, socket) {
 
     const eventName = parsed[0];
     const payload = parsed[1];
+    if (eventName === 'desktop' && !payload?.error) captureDesktopRoot(payload);
     // Set the shared pause before response callbacks can enqueue another action.
     if (isRateLimitError(payload?.error) || (eventName === 'error' && isRateLimitError(payload))) noteServerRateLimit();
+    observeCreditBalance(eventName, payload);
     const outbound = takeResponse(socket, eventName, payload);
+    observeMaintenanceReply(eventName, payload, outbound);
     const automationReply = outbound?.source === 'helper' && !outbound.ambiguous;
+    if (eventName === 'market' && payload?.error?.message === 'market-not-reachable') {
+        const marketId = payload.error.marketId || outbound?.marketId;
+        const marketType = Object.keys(MARKET_SERVER_IDS).find(key => MARKET_IDS[key] === marketId);
+        const context = marketReadContext(socket);
+        window.postMessage({ type: 'COR3_MARKET_REJECTION', observation: { ...context, error: 'market-not-reachable', marketId,
+            expectedEndpoint: marketType ? MARKET_SERVER_IDS[marketType] : null, action: payload.event?.action,
+            source: outbound?.ambiguous ? 'ambiguous' : outbound?.source === 'helper' ? 'helper' : outbound?.source === 'manual' ? 'game' : 'untracked',
+            automationOwner: outbound?.owner || context.automationOwner, wireFormat: outbound?.wireFormat } }, '*');
+    }
+    if (automationReply && outbound.requestId?.startsWith('seller-credits:')) window.postMessage({
+        type: payload.error ? 'COR3_REQUEST_ERROR' : 'COR3_WS_CREDITS', requestId: outbound.requestId,
+        data: payload.data, error: payload.error ? { ...payload.error, rejected: true } : null
+    }, '*');
+    if (eventName === 'market' && payload?.event?.action === 'sell.items' && !payload.error) {
+        // Receipt item IDs remain authoritative when manual and helper sales
+        // overlap. Only request-based type inference needs an unambiguous match.
+        const activity = valuableSaleActivity(payload.data, outbound?.ambiguous ? [] : outbound?.saleItems);
+        if (activity) reportActivity(activity);
+    }
+    if (eventName === 'market' && payload?.event?.action === 'purchase' && !payload.error && !outbound?.ambiguous) {
+        window.postMessage({ type: 'COR3_EQUIPMENT_PURCHASE_CHECK', lotId: outbound?.lotId || payload.data?.lotId, purchase: payload.data }, '*');
+    }
+    if (automationReply && outbound.requestId?.startsWith('loadout-preset:')) window.postMessage({
+        type: 'COR3_LOADOUT_PRESET_REPLY', requestId: outbound.requestId, data: payload.data, error: payload.error || null
+    }, '*');
+    if (automationReply && outbound.requestId?.startsWith('valuable:')) window.postMessage({
+        type: 'COR3_VALUABLE_REPLY', requestId: outbound.requestId, data: payload.data,
+        error: payload.error ? { ...payload.error, rejected: true } : null
+    }, '*');
     // Untagged errors cannot be assigned safely when the user interleaves the
     // same action. The automation rechecks state instead of blaming its request.
     if (outbound?.ambiguous && payload?.error && eventName !== 'market') return;
-    if (payload?.error && outbound?.requestId && ['get.active', 'get.state'].includes(payload.event?.action)) {
-        window.postMessage({ type: 'COR3_REQUEST_ERROR', requestId: outbound.requestId, error: payload.error }, '*');
+    if (payload?.error && outbound?.requestId && ['get.active', 'get.state', 'sell.item'].includes(payload.event?.action)) {
+        window.postMessage({ type: 'COR3_REQUEST_ERROR', requestId: outbound.requestId,
+            error: { ...payload.error, rejected: true } }, '*');
         return;
     }
     if (handleDroneMessage(eventName, payload, outbound)) return;
@@ -103,7 +143,7 @@ export function handleWsMessage(rawData, socket) {
     if (eventName === 'stash' && payload && payload.data) {
         window.postMessage({
             type: 'COR3_WS_STASH',
-            stash: payload.data, requestId: outbound?.requestId
+            stash: payload.data, requestId: automationReply ? outbound.requestId : undefined
         }, '*');
     }
 
@@ -133,7 +173,7 @@ export function handleWsMessage(rawData, socket) {
                 error: payload.error
             }, '*');
         }
-        if (payload.data) {
+        if (payload.data && validLoadoutSnapshot(payload.data)) {
             window.postMessage({
                 type: 'COR3_WS_LOADOUT',
                 action: loadoutAction,
@@ -148,6 +188,12 @@ export function handleWsMessage(rawData, socket) {
                 data: payload.data,
                 error: null
             }, '*');
+        }
+        // Preset-list replies are arrays, not a new equipped loadout. Keep
+        // malformed snapshots visible to waiting callers without caching them.
+        if (payload.data && !validLoadoutSnapshot(payload.data) &&
+            ['get.options', 'equip.hardware', 'equip.software', 'unequip.software'].includes(loadoutAction)) {
+            window.postMessage({ type: 'COR3_AUTOJOB_LOADOUT', action: loadoutAction, data: payload.data, error: null }, '*');
         }
         if (payload.error) {
             window.postMessage({

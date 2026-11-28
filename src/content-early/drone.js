@@ -1,7 +1,7 @@
 // Protocol actions referenced by upstream PR #6; get.options verified against the live game.
 import { wsSend, sendJoin, hasOpenSocket } from './ws-send.js';
 import { requestOptions } from './request-control.js';
-import { HOME_MARKET_ID, getActiveSocket } from './state.js';
+import { getActiveSocket } from './state.js';
 import { hasPendingRequest } from './request-tracker.js';
 import { BUILD_ID } from '../shared/build-info.js';
 import { repairDiagnosticSnapshot, repairDiagnosticText } from '../shared/drone-repair-diagnostics.js';
@@ -9,6 +9,7 @@ import { droneOptionsAfterUpdate } from '../shared/drone-policy.js';
 
 const actions = ['get.options', 'launch', 'repair', 'resolve.event', 'claim', 'get.archived'];
 let latestOptions = null;
+let lastCompletedMissionId = null;
 let droneRevision = 0;
 let lastDurabilityUpdate = null;
 const repairHistory = [];
@@ -43,20 +44,23 @@ function currentOptions(data, request) {
 }
 
 function balance(options, callback) {
-    wsSend('42' + JSON.stringify(['event', { event: { name: 'market', action: 'get.options' }, data: { marketId: HOME_MARKET_ID } }]),
-        { ...options, onResponse(payload, request) {
+    // Credits belong to the player. A drone must never visit a market or
+    // restore another automation's endpoint just to check its repair budget.
+    wsSend('42' + JSON.stringify(['event', { event: { name: 'profile', action: 'get.credits' }, data: {} }]),
+        { ...options, endpoint: null, onResponse(payload, request) {
             if (options.cancelled?.()) return;
-            if (request.ambiguous || payload.error || !Number.isFinite(payload.data?.userCredits)) {
+            if (request.ambiguous || payload.error || !Number.isFinite(payload.data?.balance) || payload.data.balance < 0) {
                 options.onReject?.({ code: 'game_reply_timeout', message: 'Could not confirm current credits for drone repairs.' });
                 return;
             }
-            callback(payload.data.userCredits);
+            callback(payload.data.balance);
         } });
 }
 
 export function handleDroneMessage(eventName, payload, outbound) {
     if (eventName !== 'drone-missions' || !payload) return false;
     var action = payload.event && payload.event.action;
+    if (action === 'completed' && !payload.error && payload.data?.missionId) lastCompletedMissionId = payload.data.missionId;
     if (action === 'get.options') traceRepair('options', { source: outbound?.source || 'untracked',
         raw: repairDiagnosticSnapshot(payload.data) });
     if (action === 'repair') traceRepair('reply', { source: outbound?.source || 'untracked',
@@ -147,6 +151,22 @@ window.addEventListener('message', function (event) {
     if (actions.indexOf(event.data.action) < 0) return;
     const { keepCreditReserve, ...data } = event.data.data || {};
     const options = { ...requestOptions(event.data.requestId), urgent: event.data.action === 'resolve.event', droneRevision: () => droneRevision };
+    if (event.data.action === 'resolve.event') {
+        const base = { ...options };
+        const deadline = Math.min(...[event.data.missionEndsAt, event.data.eventDeadline].map(Date.parse).filter(Number.isFinite), Infinity);
+        let closed = false, sent = false;
+        options.onSent = () => { sent = true; base.onSent?.(); };
+        options.cancelled = () => {
+            if (base.cancelled?.() || closed) return true;
+            if (sent) return false;
+            if (deadline <= Date.now() || lastCompletedMissionId === data.missionId ||
+                (latestOptions && Object.hasOwn(latestOptions, 'activeMissionId') && latestOptions.activeMissionId !== data.missionId)) {
+                closed = true;
+                base.onReject?.({ code: 'drone_mission_finished', message: 'Mission is not running — events can no longer be resolved' });
+            }
+            return closed;
+        };
+    }
     if (event.data.action === 'repair' && !hasOpenSocket()) {
         options.onReject?.({ code: 'socket_unavailable', message: 'Game connection lost. Rechecking state before repairing.' });
         return;

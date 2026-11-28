@@ -220,7 +220,7 @@ window.__cor3RequestUsolMercenaries = function (callback, opts = {}) {
             maintenanceEndsAt: cachedUnreachable.maintenanceEndsAt,
             cached: true, checkedAt: cachedUnreachable.detectedAt
         }, '*');
-        if (callback) callback();
+        if (callback) callback(false);
         return true;
     }
     if (window.__cor3UsolMercFetchInProgress) {
@@ -287,20 +287,23 @@ window.__cor3RequestUsolMercenaries = function (callback, opts = {}) {
                 });
             }
             console.log('[COR3 Helper] Configuring ' + allMercIds.length + ' USOL mercs');
+            var configureFailed = false;
             (function configureNext(i) {
                 if (aborted || i >= allMercIds.length) {
                     window.__cor3UsolMercFetchInProgress = false;
                     usolMercAbort = null;
                     if (!aborted) {
                         console.log('[COR3 Helper] USOL merc configure complete');
-                        if (callback) callback();
+                        if (callback) callback(!configureFailed);
                     }
                     return;
                 }
                 window.__cor3RequestMercConfigure(allMercIds[i], USOL_MARKET_ID, configIds.locationConfigId, configIds.zoneConfigId, configIds.goalId);
                 function onConfigResponse(evt3) {
                     if (aborted) { window.removeEventListener('message', onConfigResponse); return; }
-                    if (evt3.data && evt3.data.type === 'COR3_WS_MERC_CONFIGURE') {
+                    if (evt3.data && evt3.data.type === 'COR3_WS_MERC_CONFIGURE' &&
+                        (!evt3.data.mercenaryId || evt3.data.mercenaryId === allMercIds[i])) {
+                        if (evt3.data.error || !Number.isFinite(evt3.data.data?.totalCost)) configureFailed = true;
                         window.removeEventListener('message', onConfigResponse);
                         clearTimeout(configTimeout);
                         setTimeout(function () { configureNext(i + 1); }, 200);
@@ -309,6 +312,7 @@ window.__cor3RequestUsolMercenaries = function (callback, opts = {}) {
                 window.addEventListener('message', onConfigResponse);
                 var configTimeout = setTimeout(function () {
                     window.removeEventListener('message', onConfigResponse);
+                    configureFailed = true;
                     configureNext(i + 1);
                 }, 5000);
             })(0);
@@ -321,7 +325,7 @@ window.__cor3RequestUsolMercenaries = function (callback, opts = {}) {
                 window.__cor3UsolMercFetchInProgress = false;
                 usolMercAbort = null;
                 console.log('[COR3 Helper] USOL merc data fetch timeout');
-                if (callback) callback();
+                if (callback) callback(false);
             }
         }, 30000);
     }
@@ -335,7 +339,7 @@ window.__cor3RequestUsolMercenaries = function (callback, opts = {}) {
                 window.__cor3UsolMercFetchInProgress = false;
                 usolMercAbort = null;
                 __cor3PostUnreachable('usol', null);
-                if (callback) callback();
+                if (callback) callback(false);
                 return;
             }
             var paths = __cor3FindPathsToServer(mapData.servers, mapData.connections, USOL_SERVER_ID);
@@ -344,7 +348,7 @@ window.__cor3RequestUsolMercenaries = function (callback, opts = {}) {
                 window.__cor3UsolMercFetchInProgress = false;
                 usolMercAbort = null;
                 __cor3PostUnreachable('usol', null);
-                if (callback) callback();
+                if (callback) callback(false);
                 return;
             }
             console.log('[COR3 Helper] USOL merc path-through: found ' + paths.length + ' path(s)');
@@ -356,7 +360,7 @@ window.__cor3RequestUsolMercenaries = function (callback, opts = {}) {
                     window.__cor3UsolMercFetchInProgress = false;
                     usolMercAbort = null;
                     __cor3PostUnreachable('usol', null);
-                    if (callback) callback();
+                    if (callback) callback(false);
                     return;
                 }
                 var currentPath = paths[pathIdx];
@@ -409,7 +413,7 @@ window.__cor3RequestUsolMercenaries = function (callback, opts = {}) {
                         window.__cor3UsolMercFetchInProgress = false;
                         usolMercAbort = null;
                         __cor3PostUnreachable('usol', null);
-                        if (callback) callback();
+                        if (callback) callback(false);
                         return;
                     }
                     console.log('[COR3 Helper] USOL merc path-through: endpoint set — fetching merc data');
@@ -418,7 +422,7 @@ window.__cor3RequestUsolMercenaries = function (callback, opts = {}) {
                     window.__cor3UsolMercFetchInProgress = false;
                     usolMercAbort = null;
                     console.log('[COR3 Helper] USOL merc path-through: retry timeout');
-                    if (callback) callback();
+                    if (callback) callback(false);
                 });
             }
             tryNextPath();
@@ -453,7 +457,7 @@ window.__cor3RequestUsolMercenaries = function (callback, opts = {}) {
             window.__cor3UsolMercFetchInProgress = false;
             usolMercAbort = null;
             console.log('[COR3 Helper] USOL merc endpoint timeout');
-            if (callback) callback();
+            if (callback) callback(false);
         }
     }, 10000);
     return true;

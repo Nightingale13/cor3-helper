@@ -7,6 +7,10 @@ export function isMinigameLocked(job, now = Date.now()) {
 
 export function isRetryableJobError(error) {
     return isTransientAutomationError(error) || isInsufficientCredits(error) ||
+        // Older builds hid the transit timeout; recover those saved failures too.
+        error?.message === 'Failed to get transit data' ||
+        // Older job loadout changes could exceed the PSU during a valid swap.
+        error?.message === 'Loadout change failed: not-enough-resources' ||
         /timed? out|timeout|internal[-_ ](?:server[-_ ])?error/i.test(error?.message || '');
 }
 

@@ -1,5 +1,10 @@
 import { automationRetrySeconds } from './automation-recovery.js';
 
+export function isDroneRoutingError(error) {
+    const routeError = value => ['no-path-to-server', 'server-in-maintenance', 'market-not-reachable'].includes(String(value || '').trim().replace(/_/g, '-'));
+    return routeError(error?.code) || routeError((error?.message || '').replace(/^Drone automation paused:\s*/, ''));
+}
+
 export function isDroneStateRecheckError(error) {
     const message = (error?.message || '').replace(/^Drone automation paused:\s*/, '');
     return /^(?:Durability data is unavailable|Repair price or duration is unavailable|Battery data is unavailable)\. Refresh before resuming\.$/.test(message) ||

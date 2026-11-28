@@ -1,4 +1,5 @@
 import { el } from './dom-helpers.js';
+import { rememberDisclosure } from './panel-collapse.js';
 import { getCor3Tab, showLastUpdated } from './utils.js';
 import { droneSettings, pickDroneMission } from '../shared/drone-policy.js';
 import { dronePanelStatus } from '../shared/drone-status.js';
@@ -228,9 +229,7 @@ function render() {
     showLastUpdated(document.getElementById('personalDroneLastUpdated'), 'droneDataUpdatedAt');
 }
 
-toggle.addEventListener('click', () => {
-    toggle.classList.toggle('open'); body.classList.toggle('open');
-});
+rememberDisclosure(toggle, body);
 chrome.storage.sync.get(['autoDrone', 'helperMode'], result => { cfg = droneSettings(result.autoDrone); state.isHelper = !!result.helperMode; render(); });
 const droneStatusStorageKeys = ['droneData', 'droneAvailability', 'droneDataUpdatedAt', 'droneBatteryUpdatedAt', 'droneRepairUpdatedAt', 'droneStatus', 'droneRepairWhileCharging',
     'droneRepairPlan', 'droneMissionData', 'droneCompleted', 'automationQueueStatus'];

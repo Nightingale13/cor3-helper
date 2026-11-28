@@ -202,14 +202,9 @@ export async function processQueue() {
         state._currentJobRef = job;
         updateTracker();
 
-        try {
-            await ensureLoadoutForJob(job);
-        } catch (loadoutErr) {
-            log('Loadout pre-check warning: ' + loadoutErr.message + ' — proceeding anyway', 'warn');
-        }
-
         var checkingAccessBeforeTake = false;
         try {
+            await ensureLoadoutForJob(job);
             if (!job.alreadyTaken && job.serverId) {
                 checkingAccessBeforeTake = true;
                 log('Checking target access before taking job: ' + (job.serverName || getServerNameById(job.serverId) || 'Unknown server'));

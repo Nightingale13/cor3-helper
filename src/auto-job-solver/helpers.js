@@ -4,8 +4,8 @@ import { MARKET_DISPLAY_NAMES, JOB_TYPE_PRIORITY, LOG_JOB_TYPES, getMarketNameBy
 import { humanDelay, safeTimeout, safeClearTimeout } from '../shared/ws-utils.js';
 import { formatMinigameLockError, ensureDecryptSolverEnabled, ensureIceWallSolverEnabled, ensureSimpleDecryptSolverEnabled } from '../shared/hack-utils.js';
 import { friendlyError } from '../shared/error-map.js';
-import { logItemName } from '../shared/job-log-format.js';
 import { findHackSoftwareForServerType, findDecryptSoftwareForFileType, findBestSoftwareLoadout, findRemovableSoftware, getServerTypeName, hardwareMatches } from '../shared/loadout-resolver.js';
+import { requestLoadout, applyLoadoutChanges } from '../shared/loadout-client.js';
 import { state, serverMap, sendCmd, delay, waitForEvent, log, SERVER_PRIORITY, SERVER_PATH_MAP } from './state.js';
 
 // ---- Priority helpers ----
@@ -145,71 +145,34 @@ export function invalidateLoadoutCache() {
 }
 
 export async function getLoadoutData(forceRefresh) {
+    await delay(0);
     if (!forceRefresh && state._cachedLoadout && (Date.now() - state._cachedLoadoutAt < 60000)) {
         log('Loadout: using cached data (age: ' + Math.round((Date.now() - state._cachedLoadoutAt) / 1000) + 's)');
         return state._cachedLoadout;
     }
     var now = Date.now();
     if (now - state._lastLoadoutFetchAt < state.LOADOUT_COOLDOWN_MS) {
-        log('Loadout: fetch cooldown active (' + Math.round(state.LOADOUT_COOLDOWN_MS - (now - state._lastLoadoutFetchAt)) + 'ms remaining) — using cached', 'warn');
-        return state._cachedLoadout;
+        await delay(state.LOADOUT_COOLDOWN_MS - (now - state._lastLoadoutFetchAt));
     }
-    state._lastLoadoutFetchAt = now;
+    state._lastLoadoutFetchAt = Date.now();
     log('Loadout: fetching fresh data...');
-    sendCmd('loadout.get', {});
     try {
-        var data = await waitForEvent('COR3_AUTOJOB_LOADOUT', 10000);
-        if (data && data.data) {
-            state._cachedLoadout = data.data;
-            state._cachedLoadoutAt = Date.now();
-            var eqSw = state._cachedLoadout.equippedSoftware || [];
-            log('Loadout: got ' + ((state._cachedLoadout.ownedSoftware || []).length) + ' owned, ' + eqSw.length + ' equipped software');
-            return state._cachedLoadout;
-        }
+        state._cachedLoadout = await requestLoadout(sendCmd, waitForEvent);
+        state._cachedLoadoutAt = Date.now();
+        var eqSw = state._cachedLoadout.equippedSoftware || [];
+        log('Loadout: got ' + ((state._cachedLoadout.ownedSoftware || []).length) + ' owned, ' + eqSw.length + ' equipped software');
+        return state._cachedLoadout;
     } catch (e) {
-        log('Loadout: fetch timed out — ' + e.message, 'warn');
+        if (e.message === 'Aborted') throw e;
+        invalidateLoadoutCache();
+        log('Loadout: fetch failed — ' + e.message, 'warn');
+        throw Object.assign(new Error('Loadout fetch failed: ' + e.message), { code: e.code });
     }
-    log('Loadout: no data available', 'warn');
-    return null;
 }
 
 export async function applyLoadoutChange(loadout, targetHw, targetSwIds) {
-    var currentHw = loadout.equippedHardware || {};
-    var currentSw = (loadout.equippedSoftware || []).map(function (s) { return s.id; });
-
-    var hwCategories = ['cpu', 'gpu', 'ram', 'psu'];
-    for (var ci = 0; ci < hwCategories.length; ci++) {
-        var cat = hwCategories[ci];
-        var tgt = targetHw[cat];
-        var cur = currentHw[cat];
-        if (tgt && (!cur || cur.id !== tgt.id)) {
-            log('Loadout: equipping ' + cat.toUpperCase() + ': ' + tgt.name);
-            sendCmd('loadout.equip.hardware', { moduleConfigId: tgt.id });
-            try { await waitForEvent('COR3_AUTOJOB_LOADOUT', 8000); } catch (e) { /* continue */ }
-            await delay(humanDelay());
-        }
-    }
-
-    for (var ui = 0; ui < currentSw.length; ui++) {
-        if (targetSwIds.indexOf(currentSw[ui]) < 0) {
-            log('Loadout: unequipping software: ' + logItemName(currentSw[ui], loadout.equippedSoftware, 'Unknown software'));
-            sendCmd('loadout.unequip.software', { moduleConfigId: currentSw[ui] });
-            try { await waitForEvent('COR3_AUTOJOB_LOADOUT', 5000); } catch (e) { /* continue */ }
-            await delay(500);
-        }
-    }
-
-    for (var ei = 0; ei < targetSwIds.length; ei++) {
-        if (currentSw.indexOf(targetSwIds[ei]) < 0) {
-            log('Loadout: equipping software: ' + logItemName(targetSwIds[ei], [...(loadout.ownedSoftware || []), ...(loadout.equippedSoftware || [])], 'Unknown software'));
-            sendCmd('loadout.equip.software', { moduleConfigId: targetSwIds[ei] });
-            try { await waitForEvent('COR3_AUTOJOB_LOADOUT', 5000); } catch (e) { /* continue */ }
-            await delay(500);
-        }
-    }
-
     invalidateLoadoutCache();
-    await delay(humanDelay());
+    return applyLoadoutChanges(loadout, targetHw, targetSwIds, { send: sendCmd, wait: waitForEvent, delay, log });
 }
 
 export async function ensureLoadoutForJob(job) {
@@ -240,6 +203,7 @@ export async function ensureLoadoutForJob(job) {
             }
         }
     } catch (e) {
+        if (e.message === 'Aborted') throw e;
         log('Loadout: could not check login status — assuming hack needed', 'warn');
     }
 
@@ -255,10 +219,6 @@ export async function ensureLoadoutForJob(job) {
 
     invalidateLoadoutCache();
     var loadout = await getLoadoutData(true);
-    if (!loadout) {
-        log('Loadout: could not fetch loadout data — proceeding without loadout check', 'warn');
-        return true;
-    }
 
     var allSw = loadout.ownedSoftware || [];
     var equippedSwIds = (loadout.equippedSoftware || []).map(function (s) { return s.id; });
@@ -322,10 +282,6 @@ export async function ensureDecryptOnlyLoadout(job) {
 
     invalidateLoadoutCache();
     var loadout = await getLoadoutData(true);
-    if (!loadout) {
-        log('Loadout: could not fetch loadout data — proceeding without decrypt loadout', 'warn');
-        return;
-    }
 
     var allSw = loadout.ownedSoftware || [];
     var decryptCandidates = findDecryptSoftwareForFileType(allSw, fileType);
@@ -350,7 +306,7 @@ export async function ensureDecryptOnlyLoadout(job) {
         return;
     }
 
-    log('Loadout: equipping DECRYPT-only software "' + bestDecrypt.sw.name + '" (power ' + bestDecrypt.power + '/' + bestDecrypt.spec.power[1] + ') for ' + fileType);
+    log('Loadout: preparing DECRYPT-only software "' + bestDecrypt.sw.name + '" (target power ' + bestDecrypt.power + '/' + bestDecrypt.spec.power[1] + ') for ' + fileType);
     await applyLoadoutChange(loadout, bestDecrypt.hardware, targetSwIds);
 }
 

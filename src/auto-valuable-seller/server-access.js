@@ -14,10 +14,18 @@ import {
 
 import { ensureHackOnlyLoadout, tryHackLoadoutSwap } from './loadout.js';
 import { isHackMinigameOpen } from '../shared/hack-utils.js';
+import { ServerMap } from '../shared/server-map.js';
+import { request } from './runtime.js';
+
+const liveMap = new ServerMap();
+window.addEventListener('message', event => {
+    if (event.source === window && event.data?.type === 'COR3_WS_MAP_DATA') liveMap.update(event.data);
+});
 
 // ---- Maintenance check ----
 
 export async function checkPathMaintenance(serverName) {
+    if (liveMap.isReady()) return liveMap.checkPathMaintenance(serverName);
     var path = SERVER_PATH_MAP[serverName];
     if (!path || path.length === 0) return { blocked: false };
     var mapData = _cachedMapData;
@@ -49,34 +57,11 @@ export async function checkPathMaintenance(serverName) {
 // ---- Internal: send set.endpoint and wait for result ----
 
 async function _sendSetEndpoint(serverId) {
-    sendCmd('set.endpoint', { serverId: serverId });
-    return await new Promise(function (resolve) {
-        var timer;
-        function endpointHandler(evt) {
-            if (evt.data && evt.data.type === 'COR3_WS_ENDPOINT_RESULT') {
-                cleanup();
-                if (evt.data.success === false && evt.data.error &&
-                    (evt.data.error.message === 'no-path-to-server' || evt.data.error.message === 'server-in-maintenance')) {
-                    resolve({ ok: false, unreachable: true, errorMsg: evt.data.error.message });
-                } else {
-                    resolve({ ok: true, data: evt.data });
-                }
-            }
-            if (evt.data && (evt.data.type === 'COR3_WS_DARK_MARKET_UNREACHABLE' || evt.data.type === 'COR3_WS_SOYUZ_MARKET_UNREACHABLE' || evt.data.type === 'COR3_WS_USOL_MARKET_UNREACHABLE')) {
-                cleanup();
-                resolve({ ok: false, unreachable: true });
-            }
-        }
-        function cleanup() {
-            window.removeEventListener('message', endpointHandler);
-            clearTimeout(timer);
-        }
-        window.addEventListener('message', endpointHandler);
-        timer = setTimeout(function () {
-            window.removeEventListener('message', endpointHandler);
-            resolve({ ok: true, timeout: true });
-        }, 10000);
-    });
+    try { return { ok: true, data: await request('network-map', 'set.endpoint', { serverId }, 10000) }; }
+    catch (error) {
+        if (!running || error.message === 'Aborted') throw error;
+        return { ok: false, unreachable: true, errorMsg: error.message };
+    }
 }
 
 export { _sendSetEndpoint };
@@ -84,6 +69,7 @@ export { _sendSetEndpoint };
 // ---- Find path map entry for server name ----
 
 function getPathForServerName(serverName) {
+    if (liveMap.isReady()) return liveMap.findBestReachablePath(serverName);
     var path = SERVER_PATH_MAP[serverName];
     if (path && path.length > 0) return path;
     return null;
@@ -99,6 +85,10 @@ export async function setEndpoint(serverId) {
     if (raceResult.unreachable) {
         if (raceResult.errorMsg === 'server-in-maintenance') {
             log(name + ' is in maintenance — skipping', 'error');
+            return false;
+        }
+        if (raceResult.errorMsg !== 'no-path-to-server') {
+            log(name + ': endpoint rejected — ' + raceResult.errorMsg, 'warn');
             return false;
         }
         // Try path-through: hack intermediate servers on the path

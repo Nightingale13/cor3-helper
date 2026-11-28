@@ -7,6 +7,9 @@ import { ensureGameConnection, sendGameMessage } from '../shared/game-connection
 import { isMinigameLocked } from '../shared/job-retry.js';
 import { formatJobLog, rememberJobLogNames } from '../shared/job-log-format.js';
 import { BUILD_ID } from '../shared/build-info.js';
+import { bindFeatureLogCopy } from './copy-feature-logs.js';
+
+bindFeatureLogCopy(document.getElementById('copyAutoJobsLogsBtn'), 'jobs');
 
 const autoJobSolverToggle = document.getElementById('autoJobSolverToggle');
 const autoJobSolverStatus = document.getElementById('autoJobSolverStatus');
@@ -345,10 +348,10 @@ copyAllLogsBtn.addEventListener('click', async () => {
     copyAllLogsBtn.title = 'Collecting logs...';
     const MAX_COPY_BYTES = 10 * 1024 * 1024;
     try {
-        const storageKeys = ['autoJobsDebugLogs', 'valuableDebugLogs', 'cor3_errors', 'droneRepairDiagnostics'];
-        const storageData = await chrome.storage.local.get(storageKeys);
-
         const tab = await getCor3Tab();
+        if (tab) await chrome.tabs.sendMessage(tab.id, { action: 'flushMaintenanceDiagnostics' }).catch(() => {});
+        const storageKeys = ['autoJobsDebugLogs', 'valuableDebugLogs', 'cor3_errors', 'droneRepairDiagnostics', 'maintenanceDiagnostics', 'marketReachabilityDiagnostics'];
+        const storageData = await chrome.storage.local.get(storageKeys);
 
         let wsLogs = [];
         let idbAutoJobLogs = [];
@@ -430,6 +433,8 @@ copyAllLogsBtn.addEventListener('click', async () => {
             extensionVersion: chrome.runtime.getManifest().version,
             helperBuild: BUILD_ID,
             droneRepairDiagnostics: storageData.droneRepairDiagnostics || null,
+            maintenanceDiagnostics: storageData.maintenanceDiagnostics || null,
+            marketReachabilityDiagnostics: storageData.marketReachabilityDiagnostics || null,
             autoJobSolverLogs: mergedAutoJobLogs,
             autoValuableSellerLogs: mergedAutoValuableLogs,
             extensionErrors: mergedErrors,
@@ -489,7 +494,7 @@ copyAllLogsBtn.addEventListener('click', async () => {
         copyAllLogsBtn.title = 'Logs copied (' + sizeMB + ' MB)';
         setTimeout(() => {
             copyAllLogsBtn.textContent = '📋';
-            copyAllLogsBtn.title = 'Copy all debug logs to clipboard';
+            copyAllLogsBtn.title = 'Copy all plugin logs to clipboard';
             copyAllLogsBtn.dataset.busy = 'false';
         }, 2000);
     } catch (e) {
@@ -499,7 +504,7 @@ copyAllLogsBtn.addEventListener('click', async () => {
         copyAllLogsBtn.title = 'Failed to copy logs';
         setTimeout(() => {
             copyAllLogsBtn.textContent = '📋';
-            copyAllLogsBtn.title = 'Copy all debug logs to clipboard';
+            copyAllLogsBtn.title = 'Copy all plugin logs to clipboard';
             copyAllLogsBtn.dataset.busy = 'false';
         }, 2000);
     }
