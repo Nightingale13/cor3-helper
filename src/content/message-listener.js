@@ -12,6 +12,9 @@ import { startInventoryAutoSeller, stopInventoryAutoSeller } from './inventory-a
 import { applyManualLoadoutPreset } from './loadout-presets.js';
 import { flushMaintenanceDiagnostics } from './maintenance-diagnostics.js';
 import { flushMarketDiagnostics } from './market-diagnostics.js';
+import { protectedJobServers } from '../shared/valuable-planner.js';
+import { maintenanceTargets, DAILY_VALUABLE_AVAILABLE } from '../shared/daily-valuable.js';
+import { BUILD_ID } from '../shared/build-info.js';
 import { setMarketRefreshInProgress, setAutoUpdateMarketsLastRefresh, setAutoJobsActive, _marketRefreshInProgress, _autoUpdateMarketsLastRefresh, queueMarketRefresh } from './auto-update-markets.js';
 import {
     injectDecryptSolver, stopDecryptSolver,
@@ -45,12 +48,74 @@ let autoJobsStarted = false;
 let valuableGeneration = 0;
 let valuableStarted = false;
 
+async function ensureMaintenanceEngineReady() {
+    const requestId = 'valuable-engine:' + Date.now();
+    const build = await new Promise((resolve, reject) => {
+        const cleanup = () => { clearTimeout(timer); window.removeEventListener('message', receive); };
+        const receive = event => {
+            if (event.source !== window || event.data?.type !== 'COR3_VALUABLE_ENGINE_READY' || event.data.requestId !== requestId) return;
+            cleanup(); resolve(event.data.build);
+        };
+        const timer = globalThis.setTimeout(() => { cleanup(); reject(new Error('Refresh the game tab to load the current maintenance tools.')); }, 2000);
+        window.addEventListener('message', receive);
+        window.postMessage({ type: 'COR3_VALUABLE_ENGINE_QUERY', requestId }, '*');
+    });
+    if (build !== BUILD_ID) throw new Error('Refresh the game tab to load the current maintenance tools.');
+    await chrome.storage.local.set({ valuableEngineBuild: build });
+}
+
+export function queueDailyValuable() {
+    if (!DAILY_VALUABLE_AVAILABLE) return 'unavailable';
+    ensureAntiAfkEnabled();
+    const generation = valuableGeneration;
+    return _automationEnqueue('auto-valuable', async () => {
+        const active = getAutomationActive();
+        try {
+            const saved = await chrome.storage.sync.get(['dailyValuable', 'helperMode']);
+            if (!saved.dailyValuable?.enabled || saved.helperMode || generation !== valuableGeneration) return;
+            await injectAutoValuableSeller();
+            await ensureMaintenanceEngineReady();
+            if (generation !== valuableGeneration) return;
+            await chrome.storage.local.set({ valuableSellerRunning: true, valuableDailyRunning: true, valuableRunProgress: null });
+            valuableStarted = true;
+            window.postMessage({ type: 'COR3_VALUABLE_START_DAILY' }, '*');
+        } finally {
+            if (!valuableStarted && getAutomationActive() === active) {
+                const saved = await chrome.storage.local.get('dailyValuableState');
+                await chrome.storage.local.set({ valuableSellerRunning: false, valuableDailyRunning: false,
+                    dailyValuableState: { ...saved.dailyValuableState, phase: 'waiting', message: 'Daily run could not start. Will retry safely.', updatedAt: Date.now() } });
+                _automationFinish('auto-valuable');
+            }
+        }
+    });
+}
+
 export function setupMessageListener() {
     window.addEventListener('message', event => {
         if (event.source === window && event.data?.type === 'COR3_AUTOJOB_DONE') autoJobsStarted = false;
         if (event.source === window && ['COR3_VALUABLE_DONE', 'COR3_VALUABLE_FORCE_MAINT_DONE'].includes(event.data?.type)) valuableStarted = false;
     });
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+        if (request.action === 'getMaintenancePreview') {
+            if (getAutomationActive() || getAutomationQueue().length) { sendResponse({ success: false, error: 'Wait for the current action to finish.' }); return; }
+            const requestId = 'maintenance-observer:preview:' + Date.now();
+            let timer;
+            const finish = () => { clearTimeout(timer); window.removeEventListener('message', receive); };
+            const receive = async event => {
+                if (event.source !== window || event.data?.type !== 'COR3_MAINTENANCE_POLL_RESULT' || event.data.requestId !== requestId) return;
+                finish();
+                const map = event.data.data;
+                if (!Array.isArray(map?.servers) || !Array.isArray(map.connections)) { sendResponse({ success: false, error: 'Could not refresh server maintenance.' }); return; }
+                const [local, settings] = await Promise.all([chrome.storage.local.get(['marketData', 'darkMarketData', 'soyuzMarketData', 'usolMarketData', 'autoJobsCompletedResults']), chrome.storage.sync.get(['valuableJobProtection', 'helperMode'])]);
+                const protection = protectedJobServers(local, map, settings.valuableJobProtection);
+                if (settings.helperMode || protection.unknown) { sendResponse({ success: false, error: settings.helperMode ? 'Helper-Only Mode is on.' : 'Current job data is unavailable.' }); return; }
+                sendResponse({ success: true, servers: maintenanceTargets(map, protection).map(server => ({ id: server.id, name: server.name })) });
+            };
+            window.addEventListener('message', receive);
+            timer = setTimeout(() => { finish(); window.postMessage({ type: 'COR3_CANCEL_REQUEST', requestId }, '*'); sendResponse({ success: false, error: 'Maintenance refresh timed out.' }); }, 22000);
+            window.postMessage({ type: 'COR3_MAINTENANCE_POLL', requestId }, '*');
+            return true;
+        }
         if (request.action === 'flushMaintenanceDiagnostics') {
             Promise.all([flushMaintenanceDiagnostics(), flushMarketDiagnostics()]).then(() => sendResponse({ success: true }), error => sendResponse({ success: false, error: error.message }));
             return true;
@@ -413,6 +478,9 @@ export function setupMessageListener() {
             });
             sendResponse({ success: true, queueResult: result });
         } else if (request.action === "stopValuable") {
+            chrome.storage.local.get(['valuableDailyRunning', 'dailyValuableState'], saved => {
+                if (saved.valuableDailyRunning) chrome.storage.local.set({ dailyValuableState: { ...saved.dailyValuableState, phase: 'paused', message: 'Daily run stopped manually.', updatedAt: Date.now() } });
+            });
             valuableGeneration++;
             setAutomationQueue(getAutomationQueue().filter(q => !['auto-valuable', 'force-maintenance'].includes(q.type)));
             window.postMessage({ type: 'COR3_VALUABLE_STOP' }, '*');
@@ -428,8 +496,10 @@ export function setupMessageListener() {
                 const active = getAutomationActive();
                 try {
                     await injectAutoValuableSeller();
+                    await ensureMaintenanceEngineReady();
                     if (generation !== valuableGeneration) return;
                     valuableStarted = true;
+                    await chrome.storage.local.set({ forceMaintenanceRunning: true, valuableRunProgress: null });
                     window.postMessage({
                         type: 'COR3_VALUABLE_FORCE_MAINTENANCE_BATCH',
                         servers: request.servers

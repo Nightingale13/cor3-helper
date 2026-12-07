@@ -29,9 +29,35 @@
     }
     const windows = guard.createWindowOwner(dailyIds);
     const nativeSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    let puzzleRoot = null;
     function isDailyElement(el) {
         const app = el.closest('[data-sentry-component="Application"]');
         return app && dailyIds.includes((app.getAttribute('data-component-name') || '').replace(/^Application-/, ''));
+    }
+    function findOpenPuzzle() {
+        return Array.from(document.querySelectorAll('[data-sentry-component="Application"]')).find(app => {
+            const id = (app.getAttribute('data-component-name') || '').replace(/^Application-/, '');
+            return dailyIds.includes(id) && (dailyIds.slice(2).includes(id) ||
+                app.querySelector('.log-entries, .analysis-container, .pulse-timeline, .encoding-option, .code-input'));
+        }) || null;
+    }
+    function puzzleQuery(selector) {
+        if (puzzleRoot?.isConnected) return puzzleRoot.querySelector(selector);
+        return Array.from(document.querySelectorAll(selector)).find(isDailyElement) || null;
+    }
+    function puzzleQueryAll(selector) {
+        if (puzzleRoot?.isConnected) return Array.from(puzzleRoot.querySelectorAll(selector));
+        return Array.from(document.querySelectorAll(selector)).filter(isDailyElement);
+    }
+    async function waitForPuzzleEl(selector, timeoutMs = 10000) {
+        for (let elapsed = 0; elapsed < timeoutMs; elapsed += 200) {
+            await waitForUser();
+            if (!puzzleRoot?.isConnected) puzzleRoot = findOpenPuzzle();
+            const element = puzzleQuery(selector);
+            if (element) return element;
+            await nativeSleep(200);
+        }
+        return null;
     }
     async function waitForUser() {
         while (guard.isPaused(dailyIds)) {
@@ -162,12 +188,7 @@
                        entryEl.querySelector('input');
         if (!input) return false;
         if (input.tagName === 'INPUT' && input.type === 'checkbox') {
-            if (!input.checked) {
-                input.checked = true;
-                input.dispatchEvent(new Event('input', { bubbles: true }));
-                input.dispatchEvent(new Event('change', { bubbles: true }));
-                input.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-            }
+            if (!input.checked) await click(input);
             return true;
         }
         input.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -249,17 +270,19 @@
         hlog('Signal Hack detected');
 
         // Step A: Click "Get Signal" button
-        const getSignalBtn = await waitForEl('.go190644802', 5000);
-        if (!getSignalBtn) {
+        const getSignalBtn = puzzleQuery('.go190644802');
+        if (!getSignalBtn && !puzzleQuery('.pulse-timeline')) {
             hlog('Could not find Get Signal button (.go190644802)', 'error');
             return false;
         }
-        await click(getSignalBtn);
-        hlog('Clicked Get Signal');
-        await sleep(1500);
+        if (getSignalBtn && !puzzleQuery('.pulse-timeline')) {
+            await click(getSignalBtn);
+            hlog('Clicked Get Signal');
+            await sleep(1500);
+        }
 
         // Step B: Wait for pulse timeline and decode
-        const timeline = await waitForEl('.pulse-timeline', 10000);
+        const timeline = await waitForPuzzleEl('.pulse-timeline');
         if (!timeline) {
             hlog('Could not find pulse timeline after Get Signal', 'error');
             return false;
@@ -317,47 +340,51 @@
         console.log(`[COR3 Daily Hack] Pulses: ${pulses.join(' ')}`);
 
         // Step C: Click "Select Encoding" (next-button)
-        await sleep(500);
-        const selectEncodingBtn = document.querySelector('.next-button');
-        if (!selectEncodingBtn) {
-            hlog('Could not find Select Encoding button (.next-button)', 'error');
-            return false;
-        }
-        await click(selectEncodingBtn);
-        hlog('Clicked Select Encoding');
-        await sleep(800);
-
-        // Step D: Choose the correct encoding option
-        const targetLabel = ENCODING_LABELS[encoding];
-        const encodingOptions = Array.from(document.querySelectorAll('.encoding-option'));
-        let chosen = null;
-        for (const opt of encodingOptions) {
-            const header = opt.querySelector('.option-header');
-            if (header && (header.textContent || '').trim() === targetLabel) {
-                chosen = opt;
-                break;
+        if (!puzzleQuery('.code-input')) {
+            if (!puzzleQuery('.encoding-option')) {
+                await sleep(500);
+                const selectEncodingBtn = puzzleQuery('.next-button');
+                if (!selectEncodingBtn) {
+                    hlog('Could not find Select Encoding button (.next-button)', 'error');
+                    return false;
+                }
+                await click(selectEncodingBtn);
+                hlog('Clicked Select Encoding');
+                await sleep(800);
             }
-        }
-        if (!chosen) {
-            hlog(`Could not find encoding option "${targetLabel}"`, 'error');
-            return false;
-        }
-        await click(chosen);
-        hlog(`Selected encoding: ${targetLabel}`);
-        await sleep(500);
 
-        // Step E: Click "Decode Signal" (next-button again)
-        const decodeBtn = document.querySelector('.next-button');
-        if (!decodeBtn) {
-            hlog('Could not find Decode Signal button (.next-button)', 'error');
-            return false;
+            // Step D: Choose the correct encoding option
+            const targetLabel = ENCODING_LABELS[encoding];
+            const encodingOptions = puzzleQueryAll('.encoding-option');
+            let chosen = null;
+            for (const opt of encodingOptions) {
+                const header = opt.querySelector('.option-header');
+                if (header && (header.textContent || '').trim() === targetLabel) {
+                    chosen = opt;
+                    break;
+                }
+            }
+            if (!chosen) {
+                hlog(`Could not find encoding option "${targetLabel}"`, 'error');
+                return false;
+            }
+            await click(chosen);
+            hlog(`Selected encoding: ${targetLabel}`);
+            await sleep(500);
+
+            // Step E: Click "Decode Signal" (next-button again)
+            const decodeBtn = puzzleQuery('.next-button');
+            if (!decodeBtn) {
+                hlog('Could not find Decode Signal button (.next-button)', 'error');
+                return false;
+            }
+            await click(decodeBtn);
+            hlog('Clicked Decode Signal');
+            await sleep(800);
         }
-        await click(decodeBtn);
-        hlog('Clicked Decode Signal');
-        await sleep(800);
 
         // Step F: Enter the code value
-        const codeInput = await waitForEl('.code-input', 5000);
+        const codeInput = await waitForPuzzleEl('.code-input', 5000);
         if (!codeInput) {
             hlog('Could not find code input (.code-input)', 'error');
             return false;
@@ -367,7 +394,7 @@
         await sleep(400);
 
         // Step G: Click "CONFIRM CODE"
-        const confirmBtn = document.querySelector('.submit-button');
+        const confirmBtn = puzzleQuery('.submit-button');
         if (!confirmBtn) {
             hlog('Could not find Confirm Code button (.submit-button)', 'error');
             return false;
@@ -377,7 +404,7 @@
         await sleep(1500);
 
         // Step H: Check for success
-        const resultTitle = document.querySelector('.result-title');
+        const resultTitle = puzzleQuery('.result-title');
         if (resultTitle && resultTitle.classList.contains('success')) {
             hlog('✅ Signal Hack VERIFIED — Success!', 'success');
         } else if (resultTitle) {
@@ -390,7 +417,7 @@
         await sleep(500);
         await closeAppWindows(3);
 
-        return true;
+        return !!resultTitle?.classList.contains('success');
     }
 
     // =============================================
@@ -398,23 +425,26 @@
     // =============================================
     async function solveSystemLogIntegrityFull() {
         hlog('System Log Integrity detected');
+        if (puzzleQuery('.analysis-container') || puzzleQuery('.scan-button')) return finishLogPuzzle([]);
 
         // Step A: Click "Get Logs" button
-        const getLogsBtn = await waitForEl('.go190644802', 5000);
-        if (!getLogsBtn) {
+        const getLogsBtn = puzzleQuery('.go190644802');
+        if (!getLogsBtn && !puzzleQuery('.log-entries')) {
             hlog('Could not find Get Logs button (.go190644802)', 'error');
             return false;
         }
-        await click(getLogsBtn);
-        hlog('Clicked Get Logs');
-        await sleep(4000);
+        if (getLogsBtn && !puzzleQuery('.log-entries')) {
+            await click(getLogsBtn);
+            hlog('Clicked Get Logs');
+            await sleep(4000);
+        }
         // Step B: Wait for pulse timeline and decode
-        const log_entries = await waitForEl('.log-entries', 10000);
+        const log_entries = await waitForPuzzleEl('.log-entries');
         if (!log_entries) {
             hlog('Could not find log-entries after Get Logs', 'error');
             return false;
         }
-        const logContainer = document.querySelector('.log-entries');
+        const logContainer = puzzleQuery('.log-entries');
         if (!logContainer) {
             hlog('Could not find log-entries container', 'error');
             return false;
@@ -442,6 +472,10 @@
         for (const entry of selected) {
             await clickCheckbox(entry.el);
         }
+        for (const entry of entries.filter(el => !selected.some(chosen => chosen.el === el))) {
+            const checkbox = entry.querySelector('input[type="checkbox"]');
+            if (checkbox?.checked) await click(checkbox);
+        }
 
         hlog(`Selected ${selected.length} wrong log(s)`);
         selected.forEach((e, i) => {
@@ -450,48 +484,53 @@
         });
 
         // Click confirm button
-        const confirmSelectionBtn = document.querySelector('.confirm-button');
+        const confirmSelectionBtn = puzzleQuery('.confirm-button');
         if (!confirmSelectionBtn) {
             hlog('Could not find .confirm-button', 'error');
             return false;
         }
         await click(confirmSelectionBtn);
         await sleep(1000);
+        return finishLogPuzzle(selected);
+    }
 
-        // Handle analysis/fix phase
-        const analysisContainer = await waitForEl('.analysis-container', 5000);
-        if (!analysisContainer) {
-            hlog('Could not find .analysis-container after confirming', 'error');
-            return false;
-        }
-
-        const blocks = Array.from(analysisContainer.querySelectorAll('.error-analysis-block'));
-        if (!blocks.length) {
-            hlog('No .error-analysis-block found', 'error');
-            return false;
-        }
-
-        const issueMap = new Map(selected.map(e => [e.text, e.issues]));
-
-        for (const block of blocks) {
-            const lineDisplay = block.querySelector('.log-line-display');
-            const lineText = (lineDisplay?.textContent || '').trim();
-            let issues = issueMap.get(lineText);
-            if (!issues) {
-                const match = selected.find(e => e.text === lineText) ||
-                              selected.find(e => lineText && e.text && (e.text.includes(lineText) || lineText.includes(e.text)));
-                issues = match ? match.issues : null;
-            }
-            if (!issues || !issues.length) {
-                console.log('[COR3 Daily Hack] Could not map analysis block to picked issues:', lineText);
-                continue;
+    async function finishLogPuzzle(selected) {
+        if (!puzzleQuery('.scan-button')) {
+            // Handle analysis/fix phase
+            const analysisContainer = await waitForPuzzleEl('.analysis-container', 5000);
+            if (!analysisContainer) {
+                hlog('Could not find .analysis-container after confirming', 'error');
+                return false;
             }
 
-            const fixBtn = block.querySelector('.fix-error-button');
-            if (fixBtn) {
-                await click(fixBtn);
-                await sleep(50);
-                for (const iss of issues) {
+            const blocks = Array.from(analysisContainer.querySelectorAll('.error-analysis-block'));
+            if (!blocks.length) {
+                hlog('No .error-analysis-block found', 'error');
+                return false;
+            }
+
+            const issueMap = new Map(selected.map(e => [e.text, e.issues]));
+
+            for (const block of blocks) {
+                const lineDisplay = block.querySelector('.log-line-display');
+                const lineText = (lineDisplay?.textContent || '').trim();
+                let issues = issueMap.get(lineText);
+                if (!issues) {
+                    const match = selected.find(e => e.text === lineText) ||
+                                  selected.find(e => lineText && e.text && (e.text.includes(lineText) || lineText.includes(e.text)));
+                    issues = match ? match.issues : analyzeLogLine(lineText);
+                }
+                if (!issues || !issues.length) {
+                    console.log('[COR3 Daily Hack] Could not map analysis block to picked issues:', lineText);
+                    continue;
+                }
+
+                const fixBtn = block.querySelector('.fix-error-button');
+                if (fixBtn) {
+                    await click(fixBtn);
+                    await sleep(50);
+                }
+                    for (const iss of issues) {
                     const label = ERROR_LABELS[iss] || iss;
                     const errBtn = findErrorTypeButton(block, label);
                     if (errBtn) {
@@ -503,19 +542,19 @@
                 }
                 hlog(`Fixed: ${lineText.substring(0, 40)}...`);
             }
-        }
-        await sleep(1000);
-        // Click confirm button
-        const confirmFixesBtn = document.querySelector('.confirm-button');
-        if (!confirmFixesBtn) {
-            hlog('Could not find .confirm-button', 'error');
-            return false;
-        }
-        await click(confirmFixesBtn);
+            await sleep(1000);
+            // Click confirm button
+            const confirmFixesBtn = puzzleQuery('.confirm-button');
+            if (!confirmFixesBtn) {
+                hlog('Could not find .confirm-button', 'error');
+                return false;
+            }
+            await click(confirmFixesBtn);
 
-        await sleep(1000);
+            await sleep(1000);
+        }
         // Click confirm button
-        const scanBtn = document.querySelector('.scan-button');
+        const scanBtn = puzzleQuery('.scan-button');
         if (!scanBtn) {
             hlog('Could not find .confirm-button', 'error');
             return false;
@@ -524,7 +563,7 @@
 
         // Wait for result
         await sleep(1500);
-        const resultTitle = document.querySelector('.result-title');
+        const resultTitle = puzzleQuery('.result-title');
         if (resultTitle && resultTitle.classList.contains('success')) {
             hlog('✅ System Log Integrity VERIFIED — Success!', 'success');
         } else if (resultTitle) {
@@ -535,19 +574,25 @@
         await sleep(500);
         await closeAppWindows(3);
 
-        return true;
+        return !!resultTitle?.classList.contains('success');
     }
 
     // =============================================
     // Detect puzzle type from DOM
     // =============================================
-    function detectPuzzle() {
+    function detectPuzzle(root) {
         // First check for hack type label in the DOM (most reliable)
-        var hackTypeDiv = document.querySelector('[data-component-name="DailyOpsTaskInfoTitle"]');
+        var hackTypeDiv = root?.querySelector('[data-component-name="DailyOpsTaskInfoTitle"], h1, h2, [role="heading"]') ||
+            document.querySelector('[data-component-name="DailyOpsTaskInfoTitle"]');
         if (hackTypeDiv) {
             if ((hackTypeDiv.textContent).includes('System Log Integrity')) return 'log';
-            if ((hackTypeDiv.textContent).includes('Signal Decode')) return 'signal';
+            if (/Signal (?:Decode|Hack)/.test(hackTypeDiv.textContent)) return 'signal';
         }
+        if (root?.querySelector('.log-entries, .analysis-container')) return 'log';
+        if (root?.querySelector('.pulse-timeline, .encoding-option, .code-input')) return 'signal';
+        const fetchLabel = root?.querySelector('.go190644802')?.textContent || '';
+        if (/get\s+logs/i.test(fetchLabel)) return 'log';
+        if (/get\s+signal/i.test(fetchLabel)) return 'signal';
         return null;
     }
 
@@ -557,27 +602,40 @@
     const MAX_ATTEMPTS = 3;
 
     async function attemptSolve() {
-        // STEP 1: Open Daily Ops tab
-        const tabOpened = await openDailyOpsTab();
-        if (!tabOpened || window.__dailyHackAbort) return { success: false, abort: true };
+        await waitForUser();
+        puzzleRoot = findOpenPuzzle();
+        let puzzle = puzzleRoot && detectPuzzle(puzzleRoot);
+        if (puzzleRoot && puzzle) {
+            hlog('Resuming the open daily puzzle…');
+        } else {
+            // STEP 1: Open Daily Ops tab
+            const tabOpened = await openDailyOpsTab();
+            if (!tabOpened || window.__dailyHackAbort) return { success: false, abort: true };
 
-        // STEP 2: Select Daily Ops section
-        const sectionSelected = await selectDailyOpsSection();
-        if (!sectionSelected || window.__dailyHackAbort) return { success: false, abort: true };
+            // STEP 2: Select Daily Ops section
+            const sectionSelected = await selectDailyOpsSection();
+            if (!sectionSelected || window.__dailyHackAbort) return { success: false, abort: true };
 
-        // STEP 3: Wait for puzzle to appear
-        hlog('Waiting for puzzle to appear...');
-        let puzzle = null;
-        let waited = 0;
-        while (!puzzle && waited < 15000 && !window.__dailyHackAbort) {
-            puzzle = detectPuzzle();
-            await sleep(500);
-            waited += 500;
+            // STEP 3: Wait for puzzle to appear
+            hlog('Waiting for puzzle to appear...');
+            puzzle = null;
+            let waited = 0;
+            while (!puzzle && waited < 15000 && !window.__dailyHackAbort) {
+                puzzle = detectPuzzle();
+                await sleep(500);
+                waited += 500;
+            }
+
+            // STEP 4: Click "Start Task"
+            // A manual start may have opened the puzzle during the wait above.
+            puzzleRoot = findOpenPuzzle();
+            if (!puzzleRoot) {
+                const taskStarted = await clickStartTask();
+                if (!taskStarted || window.__dailyHackAbort) return { success: false, abort: true };
+                puzzleRoot = findOpenPuzzle();
+            }
+            puzzle = (puzzleRoot && detectPuzzle(puzzleRoot)) || puzzle;
         }
-
-        // STEP 4: Click "Start Task"
-        const taskStarted = await clickStartTask();
-        if (!taskStarted || window.__dailyHackAbort) return { success: false, abort: true };
 
         if (window.__dailyHackAbort) return { success: false, abort: true };
 
@@ -587,6 +645,7 @@
         }
 
         // STEP 4: Solve based on type
+        if (puzzleQuery('.result-title.success')) return { success: true };
         let solved = false;
         try {
             if (puzzle === 'signal') {
@@ -601,7 +660,7 @@
         }
 
         // Verify success by checking for .result-title.success
-        const resultTitle = document.querySelector('.result-title');
+        const resultTitle = puzzleQuery('.result-title');
         if (resultTitle && resultTitle.classList.contains('success')) {
             return { success: true };
         }

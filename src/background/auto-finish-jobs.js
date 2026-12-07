@@ -2,7 +2,7 @@ import { getCor3Tab, bgAutoJobLog } from './helpers.js';
 import { MARKET_IDS, LOG_JOB_TYPES } from '../shared/server-constants.js';
 import { FALLBACK_PATH_MAP, FALLBACK_SERVER_PRIORITY } from '../shared/server-map.js';
 import { ensureGameConnection, sendGameMessage } from '../shared/game-connection.js';
-import { isMinigameLocked, isRetryableJobResult } from '../shared/job-retry.js';
+import { isMinigameLocked, isRetryableJobResult, isRunnableGameJob } from '../shared/job-retry.js';
 import { marketRouteBlocker, maintenanceActive } from '../shared/market-reachability.js';
 
 const SUPPORTED_JOB_TYPES_BG = [
@@ -72,8 +72,8 @@ export function collectJobsBg(marketData, darkMarketData, completedResults, serv
     for (const marketKey of ['dark', 'home', 'soyuz', 'usol']) {
         const md = marketKey === 'home' ? marketData : marketKey === 'dark' ? darkMarketData : marketKey === 'usol' ? usolMarketData : soyuzMarketData;
         if (!md) continue;
-        const openJobs = (md.jobs || []).filter(j => !j.isCompleted && !j.isExpired && SUPPORTED_JOB_TYPES_BG.includes(j.name) && !isJobBuggedBg(j) && !skipIds.has(j.id));
-        const takenJobs = (md.recentJobs || []).filter(j => j.status === 'TAKEN' && SUPPORTED_JOB_TYPES_BG.includes(j.name) && !isJobBuggedBg(j) && !skipIds.has(j.id));
+        const openJobs = (md.jobs || []).filter(j => isRunnableGameJob(j) && SUPPORTED_JOB_TYPES_BG.includes(j.name) && !isJobBuggedBg(j) && !skipIds.has(j.id));
+        const takenJobs = (md.recentJobs || []).filter(j => j.status === 'TAKEN' && isRunnableGameJob(j) && SUPPORTED_JOB_TYPES_BG.includes(j.name) && !isJobBuggedBg(j) && !skipIds.has(j.id));
         for (const job of openJobs) {
             const serverName = (job.relatedServers && job.relatedServers[0]) ? job.relatedServers[0].serverName : 'None';
             const serverId = getServerId(job);

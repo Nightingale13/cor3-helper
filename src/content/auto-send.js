@@ -30,6 +30,8 @@ let responseRetryTimer = null;
 let responseRetryAt = 0;
 let recoverySetup = false;
 const FUNDING_WAIT_WARNING = 'Waiting for credits. Auto-send stays on and will retry after income or within a minute.';
+const mercMarketUnavailable = error => ['no-path-to-server', 'server-in-maintenance', 'market-not-reachable']
+    .some(reason => [error?.code, error?.message].some(value => String(value || '').trim().toLowerCase().replace(/_/g, '-') === reason));
 
 function clearFundingWait() {
     clearTimeout(fundingTimer);
@@ -130,10 +132,11 @@ async function retryAfterResponseFailure(error) {
 export async function recoverAutoSendTimeout() {
     const saved = await chrome.storage.sync.get(['autoSendMerc', 'helperMode']);
     const local = await chrome.storage.local.get('expeditionLaunchError');
-    // Retire only the timeout pause written by older builds, not a manual stop
+    // Retire only temporary failure pauses written by older builds, not a manual stop
     // or a real capacity/payment error.
     if (saved.helperMode || saved.autoSendMerc?.enabled || !['mail_error', 'launch_error'].includes(saved.autoSendMerc?.disabledReason) ||
-        !isTransientAutomationError({ message: local.expeditionLaunchError?.error })) return;
+        !(isTransientAutomationError({ message: local.expeditionLaunchError?.error }) ||
+            (saved.autoSendMerc.disabledReason === 'launch_error' && mercMarketUnavailable({ message: local.expeditionLaunchError?.error })))) return;
     const latest = await chrome.storage.sync.get(['autoSendMerc', 'helperMode']);
     if (latest.helperMode || latest.autoSendMerc?.enabled || latest.autoSendMerc?.disabledReason !== saved.autoSendMerc.disabledReason) return;
     await chrome.storage.sync.set({ autoSendMerc: { ...latest.autoSendMerc, enabled: true, disabledReason: null } });
@@ -436,6 +439,10 @@ export function proceedWithMerc(mercId, allMercs, settings, localData) {
         } catch (error) {
             if (controller.signal.aborted || error.name === 'AbortError') return;
             if (isInsufficientCredits(error)) { await waitForAutoSendFunds(error.requiredCredits); return; }
+            if (mercMarketUnavailable(error)) {
+                if (isUsol) await chrome.storage.local.set({ usolMarketAvailable: false, usolMarketReachabilityCheckedAt: Date.now() });
+                await retryAfterResponseFailure(error); return;
+            }
             if (/Maximum 1 active expedition allowed|Mercenary is not available/i.test(error.message)) error.code = 'game_reply_timeout';
             if (isTransientAutomationError(error)) { await retryAfterResponseFailure(error); return; }
             const latest = await chrome.storage.sync.get('autoSendMerc');

@@ -8,6 +8,7 @@ import { isMinigameLocked } from '../shared/job-retry.js';
 import { formatJobLog, rememberJobLogNames } from '../shared/job-log-format.js';
 import { BUILD_ID } from '../shared/build-info.js';
 import { bindFeatureLogCopy } from './copy-feature-logs.js';
+import { sanitizeLogExport } from '../shared/log-privacy.js';
 
 bindFeatureLogCopy(document.getElementById('copyAutoJobsLogsBtn'), 'jobs');
 
@@ -350,7 +351,7 @@ copyAllLogsBtn.addEventListener('click', async () => {
     try {
         const tab = await getCor3Tab();
         if (tab) await chrome.tabs.sendMessage(tab.id, { action: 'flushMaintenanceDiagnostics' }).catch(() => {});
-        const storageKeys = ['autoJobsDebugLogs', 'valuableDebugLogs', 'cor3_errors', 'droneRepairDiagnostics', 'maintenanceDiagnostics', 'marketReachabilityDiagnostics'];
+        const storageKeys = ['autoJobsDebugLogs', 'valuableDebugLogs', 'cor3_errors', 'droneRepairDiagnostics', 'maintenanceDiagnostics', 'marketReachabilityDiagnostics', 'valuableCollectionProgress', 'dailyValuableState', 'dailyValuableHistory', 'forceMaintenanceProgress', 'expeditionLaunchError', 'mercWarning', 'autoSendRecovery'];
         const storageData = await chrome.storage.local.get(storageKeys);
 
         let wsLogs = [];
@@ -435,6 +436,12 @@ copyAllLogsBtn.addEventListener('click', async () => {
             droneRepairDiagnostics: storageData.droneRepairDiagnostics || null,
             maintenanceDiagnostics: storageData.maintenanceDiagnostics || null,
             marketReachabilityDiagnostics: storageData.marketReachabilityDiagnostics || null,
+            valuableCollectionProgress: storageData.valuableCollectionProgress || null,
+            dailyValuableState: storageData.dailyValuableState || null,
+            dailyValuableHistory: storageData.dailyValuableHistory || [],
+            forceMaintenanceProgress: storageData.forceMaintenanceProgress || null,
+            mercenaryAutoSend: { launchError: storageData.expeditionLaunchError || null,
+                warning: storageData.mercWarning || null, recovery: storageData.autoSendRecovery || null },
             autoJobSolverLogs: mergedAutoJobLogs,
             autoValuableSellerLogs: mergedAutoValuableLogs,
             extensionErrors: mergedErrors,
@@ -443,6 +450,9 @@ copyAllLogsBtn.addEventListener('click', async () => {
             extensionConsoleLogs: idbExtConsoleLogs
         };
 
+        const safePayload = sanitizeLogExport(payload);
+        Object.keys(payload).forEach(key => delete payload[key]);
+        Object.assign(payload, safePayload);
         let json = JSON.stringify(payload, null, 2);
 
         if (json.length > MAX_COPY_BYTES) {

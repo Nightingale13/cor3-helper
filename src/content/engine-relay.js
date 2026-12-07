@@ -7,6 +7,7 @@ import { injectDecryptSolver, injectIceWallSolver, injectSimpleDecryptSolver } f
 import { queueAutoJobLog, queueValuableLog } from './log-writers.js';
 import { waitForMarketWrites } from './ws-relay.js';
 import { saveProgress } from './progress.js';
+import { maintenanceTiming } from '../shared/daily-valuable.js';
 
 export function setupEngineRelay() {
     window.addEventListener('message', (event) => {
@@ -18,14 +19,16 @@ export function setupEngineRelay() {
         if (event.data?.type === 'COR3_VALUABLE_CONTEXT') {
             const requestId = event.data.requestId;
             const includeHistory = event.data.includeCollectionHistory === true;
-            Promise.all([chrome.storage.local.get(['marketData', 'darkMarketData', 'soyuzMarketData', 'usolMarketData',
-                'autoJobsCompletedResults', 'valuableCollectionProgress', 'networkMapData', ...(includeHistory ? ['valuableServersData', 'maintenanceDiagnostics'] : [])]),
-                chrome.storage.sync.get(['valuableJobProtection', 'helperMode'])]).then(([local, sync]) => {
+            Promise.all([waitForMarketWrites().then(() => chrome.storage.local.get(['marketData', 'darkMarketData', 'soyuzMarketData', 'usolMarketData',
+                'autoJobsCompletedResults', 'valuableCollectionProgress', 'networkMapData', 'maintenanceDiagnostics', 'dailyValuableState', 'forceMaintenanceProgress', ...(includeHistory ? ['valuableServersData'] : [])])),
+                chrome.storage.sync.get(['valuableJobProtection', 'helperMode', 'dailyValuable'])]).then(([local, sync]) => {
                     const { maintenanceDiagnostics, ...snapshot } = local;
                     const valuableMaintenanceFinished = {};
+                    for (const cycle of maintenanceDiagnostics?.cycles || []) if (cycle.serverId && Number.isFinite(cycle.finishedAt))
+                        valuableMaintenanceFinished[cycle.serverId] = Math.max(valuableMaintenanceFinished[cycle.serverId] || 0, cycle.finishedAt);
                     for (const event of maintenanceDiagnostics?.events || []) if (event.kind === 'maintenance_finished' && event.serverId && Number.isFinite(event.at))
                         valuableMaintenanceFinished[event.serverId] = Math.max(valuableMaintenanceFinished[event.serverId] || 0, event.at);
-                    if (isContextValid()) window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, data: { ...snapshot, ...sync, valuableMaintenanceFinished } }, '*');
+                    if (isContextValid()) window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, data: { ...snapshot, ...sync, valuableMaintenanceFinished, maintenanceTiming: maintenanceTiming(maintenanceDiagnostics) } }, '*');
                 });
         }
         if (event.data?.type === 'COR3_VALUABLE_PERSIST') {
@@ -33,6 +36,33 @@ export function setupEngineRelay() {
             chrome.storage.local.set({ valuableCollectionProgress: event.data.progress }).then(() => {
                 if (isContextValid()) window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, data: { saved: true } }, '*');
             });
+        }
+        if (event.data?.type === 'COR3_VALUABLE_MAINTENANCE_PERSIST') {
+            const { requestId, progress, daily } = event.data;
+            const values = { forceMaintenanceProgress: progress };
+            (async () => {
+                if (daily) {
+                    values.dailyValuableState = daily;
+                    const saved = await chrome.storage.local.get('dailyValuableHistory');
+                    values.dailyValuableHistory = [...(saved.dailyValuableHistory || []).filter(entry => entry.day !== daily.day), daily].slice(-14);
+                }
+                await chrome.storage.local.set(values);
+                if (isContextValid()) window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, data: { saved: true } }, '*');
+            })().catch(error => window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, error: { message: error.message } }, '*'));
+        }
+        if (event.data?.type === 'COR3_VALUABLE_JOBS_PERSIST') {
+            const { requestId, markets } = event.data;
+            const keys = ['marketData', 'darkMarketData', 'soyuzMarketData', 'usolMarketData'];
+            (async () => {
+                await waitForMarketWrites();
+                const old = await chrome.storage.local.get(keys), next = {};
+                for (const key of keys) {
+                    if (!Array.isArray(markets?.[key]?.jobs) || !Array.isArray(markets[key].recentJobs) || !Number.isFinite(Date.parse(markets[key].nextJobsResetAt))) throw new Error('Incomplete market job snapshot.');
+                    next[key] = { ...old[key], ...markets[key] };
+                }
+                await chrome.storage.local.set(next);
+                window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, data: { saved: true } }, '*');
+            })().catch(error => window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, error: { message: error.message } }, '*'));
         }
         if (event.data?.type === 'COR3_AUTOMATION_PROGRESS' && ['jobs', 'valuables'].includes(event.data.feature)) {
             const progress = event.data.progress;
@@ -206,19 +236,7 @@ export function setupEngineRelay() {
         }
         if (event.data && event.data.type === 'COR3_VALUABLE_FORCE_MAINT_SERVER_DONE') {
             chrome.storage.local.set({ valuableForceMaintenanceServerDone: { serverId: event.data.serverId, serverName: event.data.serverName, ts: Date.now() } });
-            chrome.storage.local.get('valuableMaintenanceData', function (res) {
-                var mData = res.valuableMaintenanceData;
-                if (mData && mData.servers) {
-                    for (var si = 0; si < mData.servers.length; si++) {
-                        if (mData.servers[si].id === event.data.serverId) {
-                            mData.servers[si].maintenanceEndsAt = mData.servers[si].maintenanceEndsAt || new Date(Date.now() + 3600000).toISOString();
-                            mData.servers[si].timeUntilMaintenance = null;
-                            break;
-                        }
-                    }
-                    chrome.storage.local.set({ valuableMaintenanceData: mData });
-                }
-            });
+            // Server timings must come from the live map, never a guessed end time.
         }
         if (event.data && event.data.type === 'COR3_VALUABLE_FORCE_MAINT_DONE') {
             var fmDoneData = { done: true };
@@ -229,12 +247,19 @@ export function setupEngineRelay() {
                 fmDoneData.targetServer = event.data.targetServer || null;
             }
             chrome.storage.local.set({ valuableForceMaintenanceDone: fmDoneData });
+            chrome.storage.local.set({ forceMaintenanceRunning: false });
             chrome.storage.local.remove('forceMaintenanceInProgress');
             _automationFinish('force-maintenance');
         }
         if (event.data && event.data.type === 'COR3_VALUABLE_DONE') {
-            chrome.storage.local.set({ valuableSearchRunning: false, valuableSellerRunning: false });
-            _automationFinish('auto-valuable');
+            (async () => {
+                const saved = await chrome.storage.local.get(['valuableDailyRunning', 'dailyValuableState', 'valuableRunProgress']);
+                const values = { valuableSearchRunning: false, valuableSellerRunning: false, valuableDailyRunning: false };
+                if (saved.valuableDailyRunning && ['queued', 'collecting', 'maintenance'].includes(saved.dailyValuableState?.phase))
+                    values.dailyValuableState = { ...saved.dailyValuableState, phase: 'waiting', updatedAt: Date.now(),
+                        message: saved.valuableRunProgress?.message || 'Run interrupted. Will recheck before continuing.' };
+                await chrome.storage.local.set(values);
+            })().catch(() => {}).finally(() => _automationFinish('auto-valuable'));
         }
     });
 }

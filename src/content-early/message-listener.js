@@ -6,6 +6,10 @@ import { requestJobMarketRead, cancelJobMarketRead } from './job-markets.js';
 import { cancelRequest, requestOptions } from './request-control.js';
 import { hasPendingRequest } from './request-tracker.js';
 import { repostGameVersions } from './game-versions.js';
+let maintenanceManualRevision = 0;
+window.addEventListener('message', event => {
+    if (event.source === window && event.data?.type === 'COR3_MANUAL_STATE_CHANGE') maintenanceManualRevision++;
+});
 import { requestLoadout, applyLoadoutChanges } from '../shared/loadout-client.js';
 import { createSendCmd, createWaitForEvent, createDelay } from '../shared/ws-utils.js';
 import { getDesktopRoot } from './desktop-root.js';
@@ -48,7 +52,7 @@ export function installMessageListener() {
                 hasPendingRequest(getActiveSocket(), 'network-map', 'get.map')) { reply({ skipped: true }); return; }
             // Read the global map without joining rooms or changing endpoints.
             wsSend('42["event",{"event":{"name":"network-map","action":"get.map"},"data":{}}]', {
-                ...requestOptions(requestId), onResponse: payload => reply({ error: !!payload.error }),
+                ...requestOptions(requestId), onResponse: payload => reply({ error: !!payload.error, data: payload.error ? undefined : payload.data }),
                 onReject: () => reply({ error: true })
             });
             return;
@@ -74,12 +78,23 @@ export function installMessageListener() {
             return;
         }
         if (event.data?.type === 'COR3_VALUABLE_ACTION') {
-            const { requestId, name, action, data, creditSale } = event.data;
+            const { requestId, name, action, data, creditSale, notAfter, protectManual } = event.data;
             const allowed = { sai: ['get.files', 'get.logs', 'file.search-valuable', 'log.search-valuable', 'file.download', 'log.download'],
-                market: ['get.sellable-items', 'sell.items'], profile: ['get.credits'], 'network-map': ['set.endpoint'], desktop: ['open.folder', 'get.file.analysis'] };
+                market: ['get.sellable-items', 'sell.items', 'get.jobs'], profile: ['get.credits'], 'network-map': ['set.endpoint', 'get.map'], desktop: ['open.folder', 'get.file.analysis'] };
             if (!requestId?.startsWith('valuable:') || !allowed[name]?.includes(action)) return;
+            const control = requestOptions(requestId);
+            const mutating = ['file.search-valuable', 'log.search-valuable', 'file.download', 'log.download'].includes(action);
+            let dispatched = false, expired = false;
+            const manualRevision = maintenanceManualRevision;
+            const rejectExpired = (manual = false) => {
+                if (!expired) window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId, error: { code: manual ? 'manual_activity' : 'maintenance_window_closed', notSent: true,
+                    message: manual ? 'Paused after manual game activity. Recheck before continuing.' : 'The safe maintenance window has closed.' } }, '*');
+                expired = true; return true;
+            };
             withWsOwner('auto-valuable', () => wsSend('42' + JSON.stringify(['event', { event: { name, action }, data }]), {
-                ...requestOptions(requestId), creditSale: action === 'sell.items' ? creditSale || {} : undefined,
+                ...control, cancelled: () => control.cancelled?.() || (!dispatched && protectManual && manualRevision !== maintenanceManualRevision && rejectExpired(true)) ||
+                    (!dispatched && mutating && Number.isFinite(notAfter) && Date.now() >= notAfter && rejectExpired()),
+                onSent: () => { dispatched = true; control.onSent?.(); }, creditSale: action === 'sell.items' ? creditSale || {} : undefined,
                 onReject: error => window.postMessage({ type: 'COR3_VALUABLE_REPLY', requestId,
                     error: { ...error, notSent: true } }, '*')
             }));

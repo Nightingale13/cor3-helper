@@ -22,6 +22,7 @@ import { setupActivityTracking } from './activity.js';
 import { setupInventoryAutoSeller } from './inventory-auto-seller.js';
 import { setupMaintenanceDiagnostics } from './maintenance-diagnostics.js';
 import { setupMarketDiagnostics } from './market-diagnostics.js';
+import { setupDailyValuable } from './daily-valuable.js';
 
 setupActivityTracking();
 setupWsRelay();
@@ -33,6 +34,7 @@ setupAutoSendRecovery();
 setupInventoryAutoSeller();
 setupMaintenanceDiagnostics();
 setupMarketDiagnostics();
+setupDailyValuable();
 
 // On page load: check cached expedition data for auto-send trigger
 setTimeout(() => {

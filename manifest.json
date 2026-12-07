@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "COR3 Helper",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "_version_note": "Kept for backward-compat: older extension versions fetch this file for update checks. Will be removed in a future release. Canonical version is in package.json.",
   "description": "Monitor markets, expeditions, daily ops, and get timer alerts for cor3.gg.",
   "permissions": [
@@ -32,6 +32,7 @@
         "https://os.cor3.gg/*"
       ],
       "js": [
+        "log-privacy.js",
         "console-logger.js",
         "notepack.min.js",
         "msgpack-codec.js",
@@ -46,6 +47,7 @@
         "https://os.cor3.gg/*"
       ],
       "js": [
+        "log-privacy.js",
         "console-logger.js",
         "errors.js",
         "ws-messages.js",

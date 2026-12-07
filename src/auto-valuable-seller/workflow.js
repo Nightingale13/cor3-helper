@@ -2,8 +2,9 @@ import { running, sendCmd, waitForEvent, log, setCachedMapData, setLastServersDa
     updateServersUI, updateDownloadsUI } from './state.js';
 import { ensureServerAccess, setEndpoint } from './server-access.js';
 import { ensureSearchOnlyLoadout } from './loadout.js';
-import { bridge, context, persist, request } from './runtime.js';
-import { serverPlan, protectedJobServers, searchCycle, generatedFileIds, canSearch, canDownload, valuable, itemId, itemKey, bestOffers, offerPrice, jobProtection, collectionComplete, skipCollectedCycle } from '../shared/valuable-planner.js';
+import { bridge, context, persist, request as rawRequest, setValuableDeadline } from './runtime.js';
+import { dailySafety } from '../shared/daily-valuable.js';
+import { serverPlan, protectedJobServers, searchCycle, manualSearchCycle, generatedFileIds, canSearch, canDownload, valuable, itemId, itemKey, bestOffers, offerPrice, jobProtection, collectionComplete, skipCollectedCycle } from '../shared/valuable-planner.js';
 import { HOME_SERVER_ID, MARKET_SELL_ORDER } from '../shared/server-constants.js';
 import { requireCreditRoom, isCreditSaleError } from '../shared/credit-cap.js';
 import { isTransientAutomationError, automationRetrySeconds } from '../shared/automation-recovery.js';
@@ -11,8 +12,20 @@ import { isTransientAutomationError, automationRetrySeconds } from '../shared/au
 // Recorded searches reduced countdowns by both 30 and 60 minutes. Reserve the
 // larger observed reduction, plus the access margin checked below.
 const SEARCH_COST_MS = 60 * 60000;
-let mapData, progress, servers, downloads, salesUncertain;
+let mapData, progress, servers, downloads, salesUncertain, collectionIncomplete;
 let runProgress;
+let runOptions = {};
+async function request(name, action, data, timeout, creditSale) {
+    let guards = runOptions.automatic ? { notAfter: runOptions.notAfter } : undefined;
+    if (runOptions.automatic && name === 'sai' && ['file.search-valuable', 'log.search-valuable', 'file.download', 'log.download'].includes(action)) {
+        await freshMap();
+        const safe = dailySafety(await context(), mapData, { serverIds: [data.serverId] });
+        if (!runOptions.serverIds?.includes(data.serverId) || !safe.ready || !safe.serverIds?.includes(data.serverId))
+            throw Object.assign(new Error(safe.message || 'Server is outside the approved daily plan.'), { code: 'daily_waiting', notSent: true });
+        guards = { notAfter: Math.min(runOptions.notAfter, safe.notAfter), protectManual: true };
+    }
+    return rawRequest(name, action, data, timeout, creditSale, guards);
+}
 function reportProgress(message, updates = {}) {
     runProgress = { ...runProgress, nextAt: null, ...updates, message, at: Date.now() };
     window.postMessage({ type: 'COR3_VALUABLE_RUN_PROGRESS', progress: runProgress }, '*');
@@ -45,12 +58,15 @@ async function saleCredits(proceeds) {
     }
     check();
 }
-function failed(error) { if (!running || error.message === 'Aborted') throw error; log(error.message, 'warn'); }
+function failed(error) {
+    if (!running || error.message === 'Aborted' || (isTransientAutomationError(error) && (error.rejected || error.notSent)) ||
+        ['maintenance_window_closed', 'daily_waiting'].includes(error.code)) throw error;
+    log(error.message, 'warn');
+}
 async function freshMap() {
     check();
-    const response = waitForEvent('COR3_WS_MAP_DATA', 15000, message => Array.isArray(message.servers) && Array.isArray(message.connections));
-    sendCmd('get.map', {});
-    mapData = await response;
+    mapData = await request('network-map', 'get.map');
+    if (!Array.isArray(mapData?.servers) || !Array.isArray(mapData.connections)) throw new Error('Could not read the live server map.');
     setCachedMapData({ servers: Object.fromEntries(mapData.servers.map(server => [server.id, server])) });
     for (const server of mapData.servers) {
         const cycle = progress[server.id];
@@ -204,7 +220,7 @@ async function collectKnown(server, cycle, files, logs) {
             if (!canDownload(cycle.downloads[key])) continue;
             const latest = await context();
             if (latest.helperMode) throw new Error('Helper-Only Mode is on');
-            const protection = protectedJobServers(latest, mapData, jobProtection(latest.valuableJobProtection));
+            const protection = protectedJobServers(latest, mapData, runOptions.automatic ? 'all' : jobProtection(latest.valuableJobProtection));
             if (protection.unknown || protection.protectedIds.has(server.id)) throw Object.assign(
                 new Error('Collection deferred to protect unfinished jobs.'), { code: 'job_protected' });
             log(server.name + ': downloading ' + (item.name || item.message || 'valuable log'));
@@ -230,7 +246,7 @@ async function activeSearch(server, cycle, kind, power) {
     if (!canSearch(cycle.searches[kind])) return false;
     const latest = await context();
     if (latest.helperMode) throw new Error('Helper-Only Mode is on');
-    const protection = protectedJobServers(latest, mapData, jobProtection(latest.valuableJobProtection));
+    const protection = protectedJobServers(latest, mapData, runOptions.automatic ? 'all' : jobProtection(latest.valuableJobProtection));
     if (protection.unknown || protection.protectedIds.has(server.id)) return false;
     const info = mapData.servers.find(info => info.id === server.id);
     const until = Date.parse(info?.timeUntilMaintenance);
@@ -256,8 +272,10 @@ async function activeSearch(server, cycle, kind, power) {
     }
 }
 
-export async function runValuableWorkflow(collect = false) {
-    servers = []; downloads = new Map(); salesUncertain = false;
+export async function runValuableWorkflow(collect = false, options = {}) {
+    runOptions = options;
+    if (!options.automatic) setValuableDeadline(Infinity);
+    servers = []; downloads = new Map(); salesUncertain = false; collectionIncomplete = false;
     runProgress = { mode: collect ? 'seller' : 'search', completed: 0, total: null, serversCompleted: 0, serverTotal: null };
     reportProgress(collect ? 'Preparing collection…' : 'Preparing scan…');
     const initial = await context(true);
@@ -283,10 +301,10 @@ export async function runValuableWorkflow(collect = false) {
         reportProgress('Stopped: a sale could not be confirmed.', { stopped: true });
         log('Stopped: sale confirmation missing. Run again to check the remaining items.', 'warn');
         updateMaintenance();
-        return;
+        return { complete: false, salesUncertain: true };
     }
     await freshMap();
-    const plan = serverPlan(mapData);
+    const plan = serverPlan(mapData).filter(server => !options.automatic || options.serverIds?.includes(server.id));
     const collectionProgress = completed => collect ? 10 + (plan.length ? completed / plan.length : 1) * 60 : completed + 1;
     reportProgress('Server preparation complete.', { phase: collect ? 'collecting' : 'scanning',
         itemsSold: null, itemTotal: null, completed: collectionProgress(0), total: collect ? 100 : plan.length + 2, serverTotal: plan.length });
@@ -302,11 +320,12 @@ export async function runValuableWorkflow(collect = false) {
             // Older versions recorded this terminal state in the server list.
             // Promote it once so an upgrade need not revisit completed servers.
             const recordedSearches = Object.values(cachedCycle?.searches || {});
+            const confirmed = record => record === true || record?.state === 'confirmed';
             if (cachedCycle && previousRows.get(server.id)?.status === 'WAITING FOR REFRESH' && recordedSearches.length &&
-                recordedSearches.every(record => !canSearch(record)) && Object.values(cachedCycle.downloads || {}).every(record => !canDownload(record)))
+                recordedSearches.every(confirmed) && Object.values(cachedCycle.downloads || {}).every(confirmed))
                 cachedCycle.completedAt ||= cachedCycle.lastCollectedAt || Math.max(...Object.values(cachedCycle.searches).map(record => record.at || 0));
-            const localCycle = searchCycle(cachedCycle, info, [], initial.valuableMaintenanceFinished?.[server.id]);
-            if (collect && skipCollectedCycle(localCycle, info)) {
+            const localCycle = searchCycle(cachedCycle, info, null);
+            if (collect && !options.freshSearch && skipCollectedCycle(localCycle, info, initial.valuableMaintenanceFinished?.[server.id])) {
                 progress[server.id] = localCycle;
                 Object.assign(row, { files: previousRows.get(server.id)?.files || [], logs: previousRows.get(server.id)?.logs || [],
                     status: 'WAITING FOR REFRESH', reason: 'Already collected this cycle; skipped using saved history.' });
@@ -319,7 +338,8 @@ export async function runValuableWorkflow(collect = false) {
             if (!current?.path || current.isInMaintenance) { row.status = 'UNAVAILABLE'; row.reason = 'Server or access route is unavailable'; continue; }
             if (!await ensureServerAccess(server.id)) { row.status = 'UNAVAILABLE'; row.reason = 'Could not establish access'; continue; }
             let files = await list(server.id, 'files'), logs = await list(server.id, 'logs');
-            const cycle = searchCycle(progress[server.id], mapData.servers.find(info => info.id === server.id), files || [], initial.valuableMaintenanceFinished?.[server.id]);
+            const existingCycle = searchCycle(progress[server.id], mapData.servers.find(info => info.id === server.id), files);
+            const cycle = collect && options.freshSearch && !options.automatic ? manualSearchCycle(existingCycle) : existingCycle;
             progress[server.id] = cycle;
             if (!collectionComplete(cycle, files, logs)) delete cycle.completedAt;
             row.files = (files || []).filter(valuable); row.logs = (logs || []).filter(valuable);
@@ -327,15 +347,18 @@ export async function runValuableWorkflow(collect = false) {
             if (!collect) continue;
             if (files === null && logs === null) { row.status = 'UNAVAILABLE'; row.reason = 'Files and logs are not available'; continue; }
             const latest = await context();
-            const protectedState = protectedJobServers(latest, mapData, jobProtection(latest.valuableJobProtection));
+            const protectedState = protectedJobServers(latest, mapData, runOptions.automatic ? 'all' : jobProtection(latest.valuableJobProtection));
             if (protectedState.unknown || protectedState.protectedIds.has(server.id)) {
                 row.status = 'JOB PROTECTED'; row.reason = protectedState.unknown ? 'Job data unavailable; collection deferred' : 'Searches and downloads deferred for unfinished jobs';
                 continue;
             }
             await collectKnown(server, cycle, files, logs);
             if (![['files', files], ['logs', logs]].some(([kind, entries]) => entries !== null && canSearch(cycle.searches[kind]))) {
-                if (collectionComplete(cycle, files, logs)) cycle.completedAt = Date.now();
-                row.status = 'WAITING FOR REFRESH'; row.reason = 'Already attempted this cycle; waiting for a confirmed server refresh.';
+                const complete = collectionComplete(cycle, files, logs);
+                if (complete) cycle.completedAt ||= Date.now();
+                row.status = complete ? 'WAITING FOR REFRESH' : 'UNCONFIRMED';
+                row.reason = complete ? 'Already attempted this cycle; waiting for a confirmed server refresh.' :
+                    'An earlier search or download is unconfirmed; it has not been repeated.';
                 log(server.name + ': ' + row.reason);
                 continue;
             }
@@ -347,6 +370,7 @@ export async function runValuableWorkflow(collect = false) {
                 await freshMap();
                 if (await activeSearch(server, cycle, kind, power)) {
                     searched = true;
+                    row.searched = true;
                     // Collect immediately after each search, before a second
                     // search can shorten the deadline again.
                     if (kind === 'files') files = await list(server.id, 'files');
@@ -356,11 +380,14 @@ export async function runValuableWorkflow(collect = false) {
                 }
             }
             row.files = (files || []).filter(valuable); row.logs = (logs || []).filter(valuable);
-            row.status = searched ? 'COLLECTED' : 'SEARCH DEFERRED';
-            row.reason = searched ? '' : 'Already searched this refresh or maintenance is too close';
-            if (collectionComplete(cycle, files, logs)) cycle.completedAt = Date.now();
+            const complete = collectionComplete(cycle, files, logs);
+            row.status = complete ? 'COLLECTED' : 'SEARCH DEFERRED';
+            row.reason = complete ? '' : 'Some searches or downloads were not completed or confirmed.';
+            if (complete) cycle.completedAt ||= Date.now();
+            row.searched = searched;
         } catch (error) {
             if (isCreditSaleError(error)) throw error;
+            if (error.code !== 'job_protected') collectionIncomplete = true;
             failed(error); row.status = error.code === 'job_protected' ? 'JOB PROTECTED' : 'ERROR'; row.reason = error.message;
         }
         finally {
@@ -376,13 +403,21 @@ export async function runValuableWorkflow(collect = false) {
         sold += await sellAll(70, 99);
     } else await quotes();
     await freshMap();
-    if (collect && !salesUncertain) progress._lastRun.finishedAt = Date.now();
+    const deferred = collect ? servers.filter(row => ['ERROR', 'UNAVAILABLE', 'JOB PROTECTED', 'SEARCH DEFERRED', 'UNCONFIRMED'].includes(row.status)).length : 0;
+    const searched = servers.filter(row => row.searched).length;
+    collectionIncomplete ||= deferred > 0;
+    const unsold = collect ? [...downloads.values()].filter(row => row.status !== 'SOLD').length : 0;
+    const complete = !salesUncertain && !unsold && !collectionIncomplete;
+    if (collect && complete) progress._lastRun.finishedAt = Date.now();
     await persist(progress);
     updateMaintenance();
-    reportProgress(salesUncertain ? 'Stopped: a sale could not be confirmed.' : collect ? 'Collection complete.' : 'Scan complete.',
-        salesUncertain ? { stopped: true } : { phase: 'complete', completed: collect ? 100 : plan.length + 2 });
+    reportProgress(salesUncertain ? 'Stopped: a sale could not be confirmed.' : unsold ? 'Collection finished with ' + unsold + ' unsold valuable item(s).' : collectionIncomplete ?
+        collect ? 'Collection partial: sold ' + sold + ' valuable item(s); ' + deferred + ' server(s) deferred. See Servers for reasons.' : 'Some servers could not be scanned. See Servers for reasons.' :
+        collect ? 'Searched ' + searched + ' server(s); sold ' + sold + ' valuable item(s).' : 'Scan complete.',
+        { serversSearched: searched, serversDeferred: deferred, ...(!complete ? { stopped: true } : { phase: 'complete', completed: collect ? 100 : plan.length + 2 }) });
     log(salesUncertain ? 'Stopped: sale confirmation missing. Run again to check the remaining items.' :
-        collect ? '=== Collection complete: sold ' + sold + ' valuable item(s) ===' : '=== Scan complete ===', salesUncertain ? 'warn' : 'success');
+        collect ? '=== Collection ' + (!complete ? 'partial' : 'complete') + ': sold ' + sold + ' valuable item(s), searched ' + searched + ' server(s), ' + deferred + ' deferred' + (unsold ? ', ' + unsold + ' unsold' : '') + ' ===' : complete ? '=== Scan complete ===' : '=== Scan incomplete ===', complete ? 'success' : 'warn');
+    return { complete, salesUncertain, sold, unsold, searched, deferred };
 }
 
 function updateMaintenance() {

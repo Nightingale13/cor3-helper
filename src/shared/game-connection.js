@@ -33,7 +33,7 @@ async function reconnect(tabId) {
     if (!bridge?.result?.active) throw new Error('Refresh cor3.gg once to connect the helper, then start Auto Jobs again.');
     const [globals] = await chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED',
         func: () => ({ errors: typeof cor3LogError === 'function', messages: typeof cor3LogWsMessage === 'function' }) });
-    const files = [];
+    const files = ['log-privacy.js'];
     // These legacy libraries declare global constants, so do not redeclare them.
     if (!globals?.result?.errors) files.push('errors.js');
     if (!globals?.result?.messages) files.push('ws-messages.js');

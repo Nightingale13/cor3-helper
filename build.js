@@ -14,11 +14,12 @@ const sharedConfig = {
     minify: false,
     legalComments: 'none',
     logLevel: 'info',
-    define: { __COR3_BUILD_ID__: JSON.stringify(new Date().toISOString()) },
+    define: { __COR3_BUILD_ID__: JSON.stringify(new Date().toISOString()), __COR3_DAILY_VALUABLE_AVAILABLE__: 'false' },
     outdir: DIST,
 };
 
 const entryPoints = [
+    { in: 'src/shared/log-privacy.js', out: 'log-privacy', globalName: 'COR3LogPrivacy' },
     // Modularized entry points — bundled by esbuild
     { in: 'src/auto-job-solver/index.js', out: 'auto-job-solver' },
     { in: 'src/auto-valuable-seller/index.js', out: 'auto-valuable-seller' },
@@ -142,11 +143,12 @@ async function build() {
             entryPoints: [ep.in],
             outfile: path.join(DIST, ep.out + '.js'),
             ...sharedConfig,
+            ...(ep.globalName ? { globalName: ep.globalName } : {}),
             outdir: undefined,
         };
         // background.js is a service worker — prepend importScripts for shared libs
         if (ep.out === 'background') {
-            config.banner = { js: "importScripts('console-logger.js');\nimportScripts('errors.js');\n" };
+            config.banner = { js: "importScripts('log-privacy.js');\nimportScripts('console-logger.js');\nimportScripts('errors.js');\n" };
         }
         return config;
     });

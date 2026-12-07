@@ -42,7 +42,8 @@ Supported jobs: File Decryption, IP Injection, Data Download, Log Deletion, Log 
 - **My Stash:** Browse items by rarity and value, with item images, details, quantities, and inventory capacity.
 - **Inventory Protection:** Keep every copy of an item or a minimum quantity, or protect all drone construction materials until your drone is unlocked. Rules also cover newly acquired copies and automatic sales used to make room for expedition rewards.
 - **Inventory Auto Seller:** Sell below a price per item, sell a specific item, sell a rarity or that rarity and lower, or sell everything. Price and specific-item options can keep a minimum quantity; price-based quantities apply across all matching items. Every option can respect Inventory Protection. Review all matching items and expected credits, confirm the run, and stop it at any time. Sales happen one item at a time.
-- **Auto Valuable Seller:** **Scan servers** lists known valuables without starting maintenance. **Collect & sell all** searches, downloads, and sells to the best reachable buyers; scanning first is optional. Choose protection for taken jobs or all unfinished jobs and their routes. Completed servers are skipped locally until they refresh; temporary balance-check failures retry automatically. Sortable server and maintenance lists, downloaded files, progress bars, and Stop buttons keep the run visible.
+- **Auto Valuable Seller:** **Scan servers** lists known valuables without starting maintenance. **Collect & sell all** starts a confirmed manual search pass, downloads available valuables, and sells to the best reachable buyers; scanning first is optional. Choose protection for taken jobs or all unfinished jobs and their routes. Saved history prevents duplicate downloads and unconfirmed requests from being repeated. Temporary connection and balance-check failures retry automatically, and deferred servers show why they were skipped. Sortable lists, progress bars, and Stop buttons keep the run visible.
+- **Force maintenance:** Start and shorten countdowns to put available servers into maintenance, with job protection, confirmation and a Stop button. Maintenance timings are recorded automatically for troubleshooting and future improvements.
 - **Credit limit protection:** Automatic selling stops before a sale would exceed the 350,000-credit safety limit, keeping unsold items or files for later.
 
 **Valuable collection searches start or shorten maintenance timers.** Downloads can also trigger maintenance. Review job protection before collecting.
@@ -57,7 +58,7 @@ Supported jobs: File Decryption, IP Injection, Data Download, Log Deletion, Log 
 
 ### Logs and updates
 
-- **Copy logs:** Use the clipboard icon in Auto Job Solver or Auto Valuable Seller for that tool's logs, or the header icon for all plugin logs. Seller and full exports include maintenance timings captured automatically while you play.
+- **Copy logs:** Use the clipboard icon in Auto Job Solver or Auto Valuable Seller for that tool's logs, or the header icon for all plugin logs. Credentials and personal details are filtered while real dates and game information remain available. Seller and full exports include maintenance timings captured automatically while you play.
 - **DevTools inspector:** Open **F12 → COR3 Helper** to inspect WebSocket traffic and job, seller, error, page, and extension logs. Filter, search, browse structured data, export JSON or Markdown, or import saved logs into the offline viewer.
 - **Version tracking:** See installed extension and observed game versions. Stable GitHub releases are checked automatically every 24 hours; **Check Extension Updates** checks immediately.
 
@@ -65,7 +66,7 @@ Supported jobs: File Decryption, IP Injection, Data Download, Log Deletion, Log 
 
 To update, download the latest release, replace your extracted extension files, click **Reload** on `chrome://extensions/`, and refresh the game page.
 
-For missing or stale data, try the relevant refresh button or **Refresh All**. If something still looks wrong, copy the affected tool's logs and [open a bug report](https://github.com/Nightingale13/cor3-helper/issues/new?template=bug_report.md) with what happened and what you expected.
+For missing or stale data, try the relevant refresh button or **Refresh All**. If something still looks wrong, use the header clipboard icon to copy all plugin logs, save them as a text file, and attach it when you [open a bug report](https://github.com/Nightingale13/cor3-helper/issues/new?template=bug_report.md). Include what happened and what you expected.
 
 ## Build from source
 

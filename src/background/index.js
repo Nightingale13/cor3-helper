@@ -9,9 +9,11 @@ import { isMinigameLocked } from '../shared/job-retry.js';
 import { setupExtensionUpdateChecks } from '../shared/extension-updates.js';
 import { clearSelectionsForNewJobs } from './job-selections.js';
 import { setupAutomationOwner } from './automation-owner.js';
+import { cleanStoredLogs } from '../shared/log-privacy-storage.js';
 
 setupAutomationOwner();
 setupExtensionUpdateChecks();
+cleanStoredLogs().catch(() => console.log('[COR3 Helper] Stored log cleanup will retry after restart.'));
 
 // --- Keep-alive ---
 async function keepWorkerAlive() {

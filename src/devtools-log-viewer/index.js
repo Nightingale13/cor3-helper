@@ -2,6 +2,7 @@
 // Supports importing JSON, MD table, and Discord clipboard formats exported by the extension.
 
 import { PAGE_SIZE } from '../shared/devtools-constants.js';
+import { sanitizeLogExport } from '../shared/log-privacy.js';
 import { formatTime, formatSize, escapeHtml, safeSetHtml, parseEvent, parseMsgData, extractAction, resolveServer, tryPrettyPrint } from '../shared/devtools-msg-utils.js';
 import { buildTreeView } from '../shared/devtools-tree-view.js';
 import { initDetailSearch, resetDetailSearch, performDetailSearch, nextDetailMatch } from '../shared/devtools-detail-search.js';
@@ -473,7 +474,7 @@ importFileInput.addEventListener('change', async (e) => {
             alert('Could not parse the imported file. Supported formats: JSON (Export or Copy-All-Logs), MD table, Discord clipboard format.');
             return;
         }
-        importedData = parsed;
+        importedData = sanitizeLogExport(parsed);
         currentPage = 0;
         autoSelectCategory();
         const logMode = isLogCategory();

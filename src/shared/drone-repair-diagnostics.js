@@ -1,7 +1,8 @@
 import { BUILD_ID } from './build-info.js';
+import { sanitizeLogText } from './log-privacy.js';
 
 export function repairDiagnosticText(value) {
-    return String(value || '').replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, '[identifier]').slice(0, 500);
+    return sanitizeLogText(String(value || '')).replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, '[identifier]').slice(0, 500);
 }
 
 export function repairDiagnosticSnapshot(options) {

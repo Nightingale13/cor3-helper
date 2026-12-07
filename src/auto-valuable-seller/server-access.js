@@ -16,6 +16,7 @@ import { ensureHackOnlyLoadout, tryHackLoadoutSwap } from './loadout.js';
 import { isHackMinigameOpen } from '../shared/hack-utils.js';
 import { ServerMap } from '../shared/server-map.js';
 import { request } from './runtime.js';
+import { isTransientAutomationError } from '../shared/automation-recovery.js';
 
 const liveMap = new ServerMap();
 window.addEventListener('message', event => {
@@ -59,7 +60,7 @@ export async function checkPathMaintenance(serverName) {
 async function _sendSetEndpoint(serverId) {
     try { return { ok: true, data: await request('network-map', 'set.endpoint', { serverId }, 10000) }; }
     catch (error) {
-        if (!running || error.message === 'Aborted') throw error;
+        if (!running || error.message === 'Aborted' || isTransientAutomationError(error)) throw error;
         return { ok: false, unreachable: true, errorMsg: error.message };
     }
 }

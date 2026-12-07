@@ -63,45 +63,55 @@ export function generatedFileIds(files) {
     return files.filter(file => file.source === 'generated' && itemId(file)).map(itemId).sort();
 }
 
-export function searchCycle(previous, server, files, maintenanceFinishedAt) {
-    const generated = generatedFileIds(files);
+export function searchCycle(previous, server, files) {
+    const generated = generatedFileIds(files || []);
     const regenerated = previous?.generated?.length && generated.length && !previous.generated.some(id => generated.includes(id));
-    // A countdown ending means maintenance is due, not that it has finished.
-    // If maintenance happened while offline, require both a cleared live timer
-    // and regenerated server content before treating this as a new cycle.
-    const refreshedOffline = Date.parse(previous?.maintenanceDeadline) <= Date.now() &&
-        Object.hasOwn(server, 'timeUntilMaintenance') && server.timeUntilMaintenance === null && regenerated;
+    // Maintenance and valuable generation have separate clocks. Only new
+    // generated content proves a refresh; an online server or elapsed timer
+    // must never erase confirmed or uncertain mutation history by itself.
     const end = Date.parse(server.maintenanceEndsAt);
-    const lastAction = Math.max(previous?.startedAt || 0, previous?.completedAt || 0, ...Object.values(previous?.searches || {}).map(record => record?.at).filter(Number.isFinite),
-        ...Object.values(previous?.downloads || {}).map(record => record?.at).filter(Number.isFinite));
-    const completedMaintenance = Number.isFinite(end) && end <= Date.now() && lastAction > 0 && end > lastAction;
-    const fresh = previous && server.isInMaintenance === false && !(end > Date.now()) &&
-        (previous.sawMaintenance === true || completedMaintenance || refreshedOffline ||
-            (Number.isFinite(maintenanceFinishedAt) && maintenanceFinishedAt <= Date.now() && maintenanceFinishedAt > lastAction));
+    const fresh = previous && server.isInMaintenance === false && !(end > Date.now()) && regenerated;
     return fresh || !previous ? { startedAt: Date.now(), generated, searches: {}, downloads: {}, maintenanceDeadline: server.timeUntilMaintenance || null,
-        sawMaintenance: server.isInMaintenance === true } :
-        { ...previous, sawMaintenance: previous.sawMaintenance === true || server.isInMaintenance === true,
+        sawMaintenance: server.isInMaintenance === true, ...(Array.isArray(files) ? { lastRefreshCheckAt: Date.now() } : {}) } :
+        { ...previous, sawMaintenance: Array.isArray(files) ? server.isInMaintenance === true : previous.sawMaintenance === true || server.isInMaintenance === true,
             generated: previous.generated?.length ? previous.generated : generated,
-            searches: previous.searches || {}, downloads: previous.downloads || {} };
+            searches: previous.searches || {}, downloads: previous.downloads || {},
+            ...(Array.isArray(files) ? { lastRefreshCheckAt: Date.now() } : {}) };
 }
 
 export const canSearch = record => !record || record.state === 'rejected';
 export const canDownload = record => !record || record.state === 'rejected';
+const confirmed = record => record === true || record?.state === 'confirmed';
+
+// An explicit manual pass may search again. Keep unacknowledged operations and
+// downloaded item IDs so restarting cannot silently duplicate those requests.
+export function manualSearchCycle(cycle) {
+    const { completedAt, ...rest } = cycle;
+    return { ...rest, searches: Object.fromEntries(Object.entries(cycle.searches || {})
+        .filter(([, record]) => record?.state === 'pending' || record?.state === 'uncertain')) };
+}
 
 export function collectionComplete(cycle, files, logs) {
     if (files === null && logs === null) return false;
     return [['files', files], ['logs', logs]].every(([kind, entries]) => entries === null ||
-        (!canSearch(cycle.searches[kind]) && entries.filter(item => valuable(item) && item.isValuableMarked !== false)
-            .every(item => !canDownload(cycle.downloads[(kind === 'files' ? 'file:' + itemId(item) : 'log:' + item.seq)]))));
+        (confirmed(cycle.searches[kind]) && entries.filter(item => valuable(item) && item.isValuableMarked !== false)
+            .every(item => confirmed(cycle.downloads[(kind === 'files' ? 'file:' + itemId(item) : 'log:' + item.seq)]))));
 }
 
-// An elapsed countdown is not a refresh. Only probe a completed server again
-// when its live countdown has cleared and its contents could have regenerated.
-export function skipCollectedCycle(cycle, server) {
+// Recovery permits a read-only content check, never another search by itself.
+// Cache unchanged checks so repeated clicks do not reconnect to empty servers.
+export function skipCollectedCycle(cycle, server, maintenanceFinishedAt) {
     if (!Number.isFinite(cycle?.completedAt) || cycle.completedAt <= 0 || cycle.completedAt > Date.now()) return false;
-    const couldHaveRefreshed = Date.parse(cycle.maintenanceDeadline) <= Date.now() &&
-        server.isInMaintenance === false && server.timeUntilMaintenance === null;
-    return !couldHaveRefreshed;
+    const searches = Object.values(cycle.searches || {});
+    if (!searches.length || searches.some(record => !confirmed(record)) || Object.values(cycle.downloads || {}).some(record => !confirmed(record))) return false;
+    const recovered = server.isInMaintenance === false && !(Date.parse(server.maintenanceEndsAt) > Date.now()) &&
+        ((server.timeUntilMaintenance === null && Date.parse(cycle.maintenanceDeadline) <= Date.now()) ||
+            cycle.sawMaintenance === true || (maintenanceFinishedAt > cycle.completedAt && maintenanceFinishedAt <= Date.now()) ||
+            (Date.parse(server.maintenanceEndsAt) > cycle.completedAt && Date.parse(server.maintenanceEndsAt) <= Date.now()));
+    const recoveryAt = Math.max(...[server.timeUntilMaintenance === null ? Date.parse(cycle.maintenanceDeadline) : 0,
+        maintenanceFinishedAt, Date.parse(server.maintenanceEndsAt)].filter(Number.isFinite), 0);
+    return !recovered || (recoveryAt <= (cycle.lastRefreshCheckAt || 0) && !cycle.sawMaintenance &&
+        Date.now() - (cycle.lastRefreshCheckAt || 0) < 30 * 60000);
 }
 
 export function bestOffers(quotes) {

@@ -2,6 +2,7 @@
 
 import { isContextValid } from './helpers.js';
 import { formatJobLog, rememberJobLogNames } from '../shared/job-log-format.js';
+import { sanitizeLog, sanitizeLogText } from '../shared/log-privacy.js';
 
 // --- Auto Job Logs ---
 let _autoJobLogQueue = [];
@@ -20,7 +21,7 @@ function _flushAutoJobLogs() {
         rememberJobLogNames(result.autoJobsTracker);
         for (const entry of pending) logs.push({ ...entry, msg: formatJobLog(entry.msg) });
         if (logs.length > 200) logs.splice(0, logs.length - 200);
-        chrome.storage.local.set({ autoJobsDebugLogs: logs }, () => {
+        chrome.storage.local.set({ autoJobsDebugLogs: sanitizeLog(logs) }, () => {
             _autoJobLogFlushing = false;
             if (_autoJobLogQueue.length > 0) {
                 _flushAutoJobLogs();
@@ -30,6 +31,7 @@ function _flushAutoJobLogs() {
 }
 
 export function queueAutoJobLog(msg, level) {
+    msg = sanitizeLogText(msg);
     _autoJobLogQueue.push({ timestamp: new Date().toISOString(), msg, level: level || 'info' });
     if (!_autoJobLogFlushTimer && !_autoJobLogFlushing) {
         _autoJobLogFlushTimer = setTimeout(_flushAutoJobLogs, 100);
@@ -52,7 +54,7 @@ function _flushValuableLogs() {
         const logs = Array.isArray(result.valuableDebugLogs) ? result.valuableDebugLogs : [];
         for (const entry of pending) logs.push(entry);
         if (logs.length > 200) logs.splice(0, logs.length - 200);
-        chrome.storage.local.set({ valuableDebugLogs: logs }, () => {
+        chrome.storage.local.set({ valuableDebugLogs: sanitizeLog(logs) }, () => {
             _valuableLogFlushing = false;
             if (_valuableLogQueue.length > 0) {
                 _flushValuableLogs();
@@ -62,6 +64,7 @@ function _flushValuableLogs() {
 }
 
 export function queueValuableLog(msg, level) {
+    msg = sanitizeLogText(msg);
     _valuableLogQueue.push({ timestamp: new Date().toISOString(), msg: msg, level: level || 'info' });
     if (!_valuableLogFlushTimer && !_valuableLogFlushing) {
         _valuableLogFlushTimer = setTimeout(_flushValuableLogs, 100);

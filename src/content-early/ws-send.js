@@ -10,6 +10,7 @@ import { commandInteractionScope } from '../shared/interaction-scopes.js';
 import { parseCommand, trackRequest, discardRequest, validMarketId, hasPendingRequest, currentEndpoint, userOwnsRoom, isRoomJoined } from './request-tracker.js';
 import { queuedSaleCreditError } from './credit-balance.js';
 import { reserveMarketEndpoint, releaseMarketEndpoint } from './background-market-reads.js';
+import { MARKET_IDS } from '../shared/server-constants.js';
 
 // Send a WS message on the active socket (most recently received messages)
 // Throttled: minimum 250ms between sends to avoid "Too many requests" errors.
@@ -221,7 +222,10 @@ export function wsSendRaw(msg, options = {}) {
         const command = parseCommand(msg);
         // The user may have changed endpoint while this command was deferred.
         // Re-establish its original context only after manual browsing has ended.
-        if (options.endpoint && ['market', 'sai'].includes(command?.event.name) &&
+        // HOME market actions do not require a server path. A failed USOL
+        // refresh must not lend its endpoint to a HOME balance check or sale.
+        const homeMarket = command?.event.name === 'market' && command.data?.marketId === MARKET_IDS.home;
+        if (!homeMarket && options.endpoint && ['market', 'sai'].includes(command?.event.name) &&
             currentEndpoint(activeSocket) !== options.endpoint) {
             if (!enqueue(msg, options, true)) return false;
             if (!hasPendingRequest(activeSocket, 'network-map', 'set.endpoint')) {

@@ -4,3 +4,5 @@ tests/
 release_notes.md
 pull_request.md
 AGENTS.md
+/maintenance_timings.json
+logs.txt

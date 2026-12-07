@@ -1,5 +1,6 @@
 import { formatJobLog, rememberJobLogNames } from '../shared/job-log-format.js';
 import { getGameTab } from '../shared/game-tabs.js';
+import { sanitizeLogText } from '../shared/log-privacy.js';
 
 export async function getCor3Tab() {
     try {
@@ -9,6 +10,7 @@ export async function getCor3Tab() {
 
 const BG_AUTO_JOBS_MAX_LOGS = 200;
 export async function bgAutoJobLog(msg, level) {
+    msg = sanitizeLogText(msg);
     const entry = { timestamp: new Date().toISOString(), msg, level: level || 'info' };
     try {
         const data = await chrome.storage.local.get(['autoJobsDebugLogs', 'loadoutData', 'autoJobsTracker']);

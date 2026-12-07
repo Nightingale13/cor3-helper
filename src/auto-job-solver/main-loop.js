@@ -9,7 +9,7 @@ import { getServerPriority, getJobTypePriority, isJobBugged, updateTracker, save
 import { stepSetEndpoint, stepLogin, stepCompleteJob, stepRefreshMarketJobs } from './steps.js';
 import { solveJob } from './solvers.js';
 import { waitForIceWallStuckClear, waitForMinigameWindow } from '../shared/hack-utils.js';
-import { isMinigameLocked, isRetryableJobError } from '../shared/job-retry.js';
+import { isMinigameLocked, isRetryableJobError, isIncompleteDecryption } from '../shared/job-retry.js';
 import { reportProgress } from '../shared/automation-progress.js';
 
 export async function processQueue() {
@@ -147,9 +147,20 @@ export async function processQueue() {
                     log('Job completion returned no reward: ' + cj.name, 'warn');
                 }
             } catch (e) {
-                cj.status = isRetryableJobError(e) ? 'skipped' : 'failed';
-                cj.error = e.message;
-                log('❌ Failed to claim reward: ' + cj.name + ' — ' + e.message, 'error');
+                if (isIncompleteDecryption(e, cj)) {
+                    cj.canComplete = false;
+                    const savedLock = lockedJobs.filter(locked => locked.jobId === cj.jobId && isMinigameLocked(locked))
+                        .sort((a, b) => Date.parse(b.lockExpiresAt) - Date.parse(a.lockExpiresAt))[0];
+                    cj.status = savedLock ? 'skipped' : 'pending';
+                    cj.lockExpiresAt = savedLock?.lockExpiresAt || null;
+                    cj.error = savedLock ? 'Minigame locked; waiting before retrying decryption.' : null;
+                    log(savedLock ? 'Decryption is incomplete; waiting for the saved minigame lock to expire.'
+                        : 'Decryption is incomplete; continuing with the file instead of claiming its reward.', 'warn');
+                } else {
+                    cj.status = isRetryableJobError(e, cj) ? 'skipped' : 'failed';
+                    cj.error = e.message;
+                    log('❌ Failed to claim reward: ' + cj.name + ' — ' + e.message, 'error');
+                }
             }
             updateTracker();
             saveCompletedResultsIncremental();
@@ -346,7 +357,7 @@ export async function processQueue() {
                 job.status = 'skipped';
                 job.error = errText + ' (will retry next run)';
                 log('⚠️ Job skipped (timeout): ' + job.name + ' — ' + errText, 'warn');
-            } else if (isRetryableJobError(e)) {
+            } else if (isRetryableJobError(e, job)) {
                 job.status = 'skipped';
                 job.error = errText + ' (will retry next run)';
                 log('⚠️ Job will be retried: ' + job.name + ' — ' + errText, 'warn');

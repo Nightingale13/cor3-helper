@@ -1,5 +1,5 @@
 // MAIN-world ownership and user priority. Never infer ownership from window order.
-import { commandInteractionScope } from '../shared/interaction-scopes.js';
+import { commandInteractionScope, commandChangesSharedState } from '../shared/interaction-scopes.js';
 
 export const APP_SELECTOR = '[data-sentry-component="Application"]';
 const CLOSE_SELECTOR = '[data-component-name="close-app-btn"]';
@@ -63,8 +63,16 @@ export function automationNow(scope = 'network') {
 // Learn opaque application IDs only from requests accompanying real user input.
 // Background polling and synthetic helper clicks cannot renew these pauses.
 export function noteManualCommand(command) {
-    if (!recentInput?.app?.isConnected || Date.now() - recentInput.at > 1000) return;
     const scope = commandInteractionScope(command?.event?.name);
+    // Native reads and pointer activity can pause shared commands without
+    // invalidating a maintenance plan. Actual writes require a fresh plan.
+    // The socket proxy calls this only for native, non-helper traffic.
+    if (commandChangesSharedState(command)) {
+        noteManualActivity(scope);
+        window.postMessage({ type: 'COR3_MANUAL_STATE_CHANGE', scope,
+            name: command.event.name, action: command.event.action }, '*');
+    }
+    if (!recentInput?.app?.isConnected || Date.now() - recentInput.at > 1000) return;
     if (!scope) return;
     const scopes = appScopes.get(recentInput.app) || new Set();
     scopes.add(scope);

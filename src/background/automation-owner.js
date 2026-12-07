@@ -34,6 +34,18 @@ export function releaseAutomationOwner(tabId, instanceId) {
 
 export function setupAutomationOwner() {
     chrome.runtime.onMessage.addListener((request, sender, respond) => {
+        if (request.action === 'getAutomationOwnerState') {
+            (async () => {
+                const saved = await chrome.storage.local.get('automationOwner');
+                let owner = saved.automationOwner || null;
+                if (owner) {
+                    const tabs = await chrome.tabs.query({ url: ['https://cor3.gg/*', 'https://os.cor3.gg/*'] });
+                    if (!tabs.some(tab => tab.id === owner.tabId)) { await releaseAutomationOwner(owner.tabId, owner.instanceId); owner = null; }
+                }
+                respond({ owner, tabId: sender.tab?.id, documentId: sender.documentId || null });
+            })().catch(() => respond({ error: 'Could not check the automation owner.' }));
+            return true;
+        }
         if (request.action === 'releaseAutomationOwner') {
             releaseAutomationOwner(sender.tab?.id, request.instanceId).then(() => respond({ success: true }))
                 .catch(error => respond({ success: false, error: error.message }));

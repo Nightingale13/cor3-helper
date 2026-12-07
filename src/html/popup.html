@@ -347,7 +347,11 @@
         </div>
         <!-- Maintenance Tracker -->
         <div class="valuable-tab-content" id="valuableContentMaintenance">
+            <button class="valuable-btn start" id="forceMaintenanceBtn">Force maintenance</button>
+            <div id="forceMaintenanceStatus" class="helper-panel-note" role="status"></div>
+            <div id="valuableMaintenanceList">
             <div class="auto-jobs-no-jobs">Scan servers to refresh maintenance times.</div>
+            </div>
         </div>
         <!-- Valuable actions -->
         <label class="valuable-job-protection" for="valuableJobProtection">Job protection
@@ -927,7 +931,18 @@
 
 </div><!-- end mainView -->
 
+<dialog id="valuableConfirmDialog" class="seller-confirm-dialog" aria-labelledby="valuableConfirmTitle" aria-describedby="valuableConfirmSummary valuableConfirmWarning">
+    <h3 id="valuableConfirmTitle">Collect &amp; sell valuables?</h3>
+    <p id="valuableConfirmSummary"></p>
+    <p><strong id="valuableConfirmWarning" class="maintenance-warning"></strong></p>
+    <p id="valuableConfirmLastRun" class="helper-panel-note" hidden></p>
+    <div class="seller-confirm-actions">
+        <button id="valuableConfirmCancel" type="button" autofocus>Cancel</button>
+        <button id="valuableConfirmStart" type="button" class="danger">Collect &amp; sell</button>
+    </div>
+</dialog>
 
+<script src="log-privacy.js"></script>
 <script src="console-logger.js"></script>
 <script src="errors.js"></script>
 <script src="popup.js"></script>

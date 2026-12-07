@@ -11,6 +11,30 @@ const COR3_WS_LOGS_MAX_ENTRIES = 30000;
 
 let _wsDbInstance = null;
 let _wsLastPurge = 0;
+let _wsPrivacyMigration = null;
+let _wsPrivacyMigrated = false;
+
+function _wsScrubLegacyDb(db) {
+    if (_wsPrivacyMigrated || !globalThis.COR3LogPrivacy) return Promise.resolve();
+    if (_wsPrivacyMigration) return _wsPrivacyMigration;
+    _wsPrivacyMigration = new Promise((resolve, reject) => {
+        const stores = [COR3_WS_STORE, COR3_WS_LOGS_STORE].filter(name => db.objectStoreNames.contains(name));
+        if (!stores.length) { resolve(); return; }
+        const tx = db.transaction(stores, 'readwrite');
+        for (const name of stores) {
+            const cursor = tx.objectStore(name).openCursor();
+            cursor.onsuccess = event => {
+                const row = event.target.result;
+                if (!row) return;
+                row.update(globalThis.COR3LogPrivacy.sanitizeLog(row.value));
+                row.continue();
+            };
+        }
+        tx.oncomplete = () => { _wsPrivacyMigrated = true; resolve(); };
+        tx.onerror = tx.onabort = () => reject(new Error('Stored log privacy cleanup was interrupted.'));
+    }).finally(() => { _wsPrivacyMigration = null; });
+    return _wsPrivacyMigration;
+}
 
 function _wsInvalidateDb() {
     _wsDbInstance = null;
@@ -28,7 +52,7 @@ function _wsOpenDb() {
             _wsInvalidateDb();
         }
     }
-    if (_wsDbInstance) return Promise.resolve(_wsDbInstance);
+    if (_wsDbInstance) return _wsScrubLegacyDb(_wsDbInstance).then(() => _wsDbInstance);
     return new Promise((resolve, reject) => {
         const req = indexedDB.open(COR3_WS_DB_NAME, COR3_WS_DB_VERSION);
         req.onupgradeneeded = (e) => {
@@ -50,7 +74,7 @@ function _wsOpenDb() {
             _wsDbInstance.onerror = () => { _wsInvalidateDb(); };
             _wsDbInstance.onversionchange = () => { _wsDbInstance.close(); _wsInvalidateDb(); };
             console.log('[COR3 WS-Log] IndexedDB opened successfully');
-            resolve(_wsDbInstance);
+            _wsScrubLegacyDb(_wsDbInstance).then(() => resolve(_wsDbInstance), reject);
         };
         req.onerror = (e) => {
             console.log('[COR3 WS-Log] IndexedDB open failed:', e.target.error);
@@ -130,7 +154,7 @@ async function _wsWriteEntry(entry) {
 }
 
 function _sanitizeWsMessage(msg) {
-    return String(msg);
+    return globalThis.COR3LogPrivacy?.sanitizeLogText(String(msg)) || '[Log omitted: privacy filter unavailable]';
 }
 
 async function cor3LogWsMessage(direction, message) {
@@ -171,6 +195,7 @@ async function cor3ClearWsMessages() {
 }
 
 async function cor3LogEntry(category, message, level) {
+    message = _sanitizeWsMessage(message);
     try {
         const entry = {
             timestamp: new Date().toISOString(),

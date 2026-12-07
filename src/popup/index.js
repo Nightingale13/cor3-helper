@@ -21,6 +21,7 @@ import './mercenaries.js';
 import './archived-expeditions.js';
 import './auto-job-solver-ui.js';
 import './auto-valuable-seller-ui.js';
+import './daily-valuable-ui.js';
 import './helper-mode.js';
 import './version-info.js';
 import './refresh-all.js';

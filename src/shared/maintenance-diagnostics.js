@@ -1,4 +1,4 @@
-// Development observations only. These measurements never authorize searches.
+// Read-only observations. Daily scheduling uses complete cycles alongside live job/reset checks.
 export const MAINTENANCE_DIAGNOSTICS_KEY = 'maintenanceDiagnostics';
 export const DIAGNOSTIC_RETENTION_MS = 14 * 86400000;
 export const MAINTENANCE_ACTIONS = ['file.search-valuable', 'log.search-valuable', 'file.download', 'log.download',
@@ -31,6 +31,7 @@ function serverState(server) {
 export function recordMaintenanceMap(saved, servers, connections, at = Date.now(), source = 'map') {
     if (!Array.isArray(servers)) return saved;
     let state = maintenanceDiagnostics(saved, at), events = [...state.events], next = { ...state.servers };
+    const activeCycles = { ...(state.activeCycles || {}) }, cycles = [...(state.cycles || [])];
     if (source === 'map' && state.lastMapAt && at - state.lastMapAt > 15 * 60000)
         events.push({ kind: 'observation_gap', at, from: state.lastMapAt, to: at });
     for (const raw of servers.slice(0, 256)) {
@@ -48,6 +49,15 @@ export function recordMaintenanceMap(saved, servers, connections, at = Date.now(
                 : old.isInMaintenance === true && row.isInMaintenance === false ? 'maintenance_finished' : 'server_timer_changed';
             events.push({ kind, at, source, serverId: row.id, before: prior, after: row,
                 ...(kind === 'maintenance_started' || kind === 'maintenance_finished' ? { transitionBetween: [old.seenAt, at] } : {}) });
+            if (kind === 'maintenance_started') activeCycles[row.id] = { serverId: row.id, name: row.name, type: row.type,
+                startLow: old.seenAt, startHigh: at, announcedEnd: row.maintenanceEndsAt };
+            if (kind === 'maintenance_finished' && activeCycles[row.id]) {
+                const cycle = activeCycles[row.id];
+                cycles.push({ ...cycle, finishedAt: at, endLow: old.seenAt, endHigh: at,
+                    lowerMs: Math.max(0, old.seenAt - cycle.startHigh), upperMs: at - cycle.startLow,
+                    reliable: cycle.startHigh - cycle.startLow <= 10 * 60000 && at - old.seenAt <= 10 * 60000 });
+                delete activeCycles[row.id];
+            }
         }
         next[row.id] = { ...row, seenAt: at };
     }
@@ -61,7 +71,8 @@ export function recordMaintenanceMap(saved, servers, connections, at = Date.now(
             .sort((a, b) => (a.serverA + a.serverB).localeCompare(b.serverA + b.serverB));
         if (!same(topology, state.connections)) events.push({ kind: 'topology_changed', at, connections: topology });
     }
-    return finish({ ...state, servers: next, connections: topology, events, lastMapAt: source === 'map' ? at : state.lastMapAt }, at);
+    return finish({ ...state, servers: next, connections: topology, events, activeCycles,
+        cycles: cycles.filter(cycle => cycle.finishedAt >= at - DIAGNOSTIC_RETENTION_MS).slice(-300), lastMapAt: source === 'map' ? at : state.lastMapAt }, at);
 }
 export function recordMaintenanceAction(saved, observation, at = Date.now()) {
     if (!MAINTENANCE_ACTIONS.includes(observation?.action) || !['attempt', 'confirmed', 'rejected', 'ambiguous'].includes(observation.result)) return saved;

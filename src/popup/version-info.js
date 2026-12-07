@@ -24,7 +24,7 @@ function renderReleaseCheck(result) {
         const comparison = compareExtensionVersions(local, result.version);
         if (comparison < 0) {
             const url = `${RELEASES_URL}/tag/${encodeURIComponent(result.tag)}`;
-            _safeSetHtml(updateResult, `Extension update available: <b>v${local}</b> → <b>v${result.version}</b><br><a href="${url}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-cyan);">Download release from GitHub</a><span class="update-instructions">Download dist.zip, extract, and reload the extension on chrome://extensions.</span>`);
+            _safeSetHtml(updateResult, `Extension update available: <b>v${local}</b> → <b>v${result.version}</b><br><a href="${url}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-cyan);">Download release from GitHub</a><span class="update-instructions">Download cor3-helper-v${result.version}.zip, extract it, and reload the extension on chrome://extensions.</span>`);
             updateResult.style.color = 'var(--accent-orange)';
         } else {
             updateResult.textContent = comparison === 0 ? `You're up to date (v${local}).`

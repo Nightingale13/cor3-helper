@@ -2,6 +2,7 @@
 import { _h } from './dom-helpers.js';
 import { getCor3Tab } from './utils.js';
 import { bindFeatureLogCopy } from './copy-feature-logs.js';
+import { confirmValuableAction } from './valuable-confirmation.js';
 
 bindFeatureLogCopy(document.getElementById('copyValuableLogsBtn'), 'valuables');
 
@@ -17,6 +18,7 @@ const valuableTabMaintenance = document.getElementById('valuableTabMaintenance')
 const valuableContentServers = document.getElementById('valuableContentServers');
 const valuableContentDownloads = document.getElementById('valuableContentDownloads');
 const valuableContentMaintenance = document.getElementById('valuableContentMaintenance');
+const valuableMaintenanceList = document.getElementById('valuableMaintenanceList');
 const valuableSellerBtn = document.getElementById('valuableSellerBtn');
 const valuableSearchBtn = document.getElementById('valuableSearchBtn');
 const valuableDebugToggle = document.getElementById('valuableDebugToggle');
@@ -25,6 +27,8 @@ const valuableDebugLogsBody = document.getElementById('valuableDebugLogsBody');
 
 let valuableSearchRunning = false;
 let valuableSellerRunning = false;
+let maintenanceRunning = false;
+let dailyRunning = false;
 let valuableDebugLogs = [];
 let valuableRunProgress;
 const VALUABLE_MAX_LOGS = 200;
@@ -155,14 +159,14 @@ let _maintTimerInterval = null;
 
 function renderValuableMaintenance(data = maintenanceSnapshot) {
     maintenanceSnapshot = data;
-    valuableContentMaintenance.replaceChildren();
+    valuableMaintenanceList.replaceChildren();
     if (_maintTimerInterval) { clearInterval(_maintTimerInterval); _maintTimerInterval = null; }
     if (!data?.servers?.length) {
-        valuableContentMaintenance.appendChild(_h('div', { className: 'auto-jobs-no-jobs' }, 'No upcoming or active maintenance found.'));
+        valuableMaintenanceList.appendChild(_h('div', { className: 'auto-jobs-no-jobs' }, 'No upcoming or active maintenance found.'));
         return;
     }
-    valuableContentMaintenance.appendChild(sortableColumns('valuable-maint-columns', [['name', 'Server'], ['time', 'Time left'], ['status', 'Status']],
-        maintenanceSort, () => renderValuableMaintenance(), valuableContentMaintenance));
+    valuableMaintenanceList.appendChild(sortableColumns('valuable-maint-columns', [['name', 'Server'], ['time', 'Time left'], ['status', 'Status']],
+        maintenanceSort, () => renderValuableMaintenance(), valuableMaintenanceList));
     const timers = [];
     const now = Date.now();
     const ordered = sorted(data.servers, maintenanceSort, { name: row => row.serverName || row.name || '',
@@ -172,7 +176,7 @@ function renderValuableMaintenance(data = maintenanceSnapshot) {
         const timer = _h('span', { className: 'maint-timer' });
         timers.push({ element: timer, target: server.maintenanceEndsAt || server.timeUntilMaintenance });
         const active = !!server.isInMaintenance || !!server.maintenanceEndsAt;
-        valuableContentMaintenance.appendChild(_h('div', { className: 'maint-row' },
+        valuableMaintenanceList.appendChild(_h('div', { className: 'maint-row' },
             _h('span', { className: 'maint-name' }, server.serverName || server.name), timer,
             _h('span', { className: 'maint-status ' + (active ? 'in-maintenance' : 'upcoming') }, active ? 'IN MAINTENANCE' : 'UPCOMING')));
     }
@@ -198,20 +202,20 @@ protectionSelect.addEventListener('change', () => chrome.storage.sync.set({ valu
 
 function updateValuableButtons() {
     valuableSearchBtn.textContent = valuableSearchRunning ? 'Stop scanning' : 'Scan servers';
-    valuableSellerBtn.textContent = valuableSellerRunning ? 'Stop selling' : 'Collect & sell all';
+    valuableSellerBtn.textContent = valuableSellerRunning ? dailyRunning ? 'Stop daily run' : 'Stop selling' : 'Collect & sell all';
     valuableSearchBtn.className = 'valuable-btn ' + (valuableSearchRunning ? 'stop' : 'start');
     valuableSellerBtn.className = 'valuable-btn ' + (valuableSellerRunning ? 'stop' : 'start');
-    valuableSearchBtn.disabled = sending || valuableSellerRunning;
-    valuableSellerBtn.disabled = sending || valuableSearchRunning;
-    protectionSelect.disabled = valuableSearchRunning || valuableSellerRunning || sending;
+    valuableSearchBtn.disabled = sending || valuableSellerRunning || maintenanceRunning;
+    valuableSellerBtn.disabled = sending || valuableSearchRunning || maintenanceRunning;
+    protectionSelect.disabled = valuableSearchRunning || valuableSellerRunning || maintenanceRunning || sending;
     renderRunProgress();
 }
 
 function renderRunProgress() {
     const box = document.getElementById('valuableRunProgress'), bar = document.getElementById('valuableRunProgressBar');
-    box.hidden = !valuableSearchRunning && !valuableSellerRunning && !valuableRunProgress?.stopped;
+    box.hidden = !valuableSearchRunning && !valuableSellerRunning && !maintenanceRunning && !valuableRunProgress?.stopped;
     if (box.hidden) return;
-    const mode = valuableSellerRunning ? 'seller' : valuableSearchRunning ? 'search' : valuableRunProgress?.mode;
+    const mode = maintenanceRunning || (dailyRunning && valuableRunProgress?.mode === 'maintenance') ? 'maintenance' : valuableSellerRunning ? 'seller' : valuableSearchRunning ? 'search' : valuableRunProgress?.mode;
     const current = valuableRunProgress?.mode === mode ? valuableRunProgress : null;
     bar.hidden = !!current?.stopped;
     const measured = Number.isFinite(current?.total) && current.total > 0 && Number.isFinite(current.completed);
@@ -220,7 +224,7 @@ function renderRunProgress() {
     const stage = current?.phase === 'selling'
         ? (Number.isFinite(current.itemTotal) ? ' · ' + current.itemsSold + '/' + current.itemTotal + ' sold' : ' · Selling…')
         : (Number.isFinite(current?.serverTotal) ? ' · ' + current.serversCompleted + '/' + current.serverTotal + ' servers' : '');
-    document.getElementById('valuableRunProgressTitle').textContent = (mode === 'seller' ? 'Collect & sell' : 'Scan') +
+    document.getElementById('valuableRunProgressTitle').textContent = (mode === 'maintenance' ? 'Force maintenance' : mode === 'seller' ? 'Collect & sell' : 'Scan') +
         (current?.stopped ? ' · Stopped' : stage +
         (measured ? ' · ' + percent + '%' : ' · Waiting to start…'));
     document.getElementById('valuableRunProgressMessage').textContent = current?.message || 'Waiting for the current action to finish…';
@@ -234,6 +238,13 @@ async function startOrStop(collect) {
     try {
         const tab = await getCor3Tab();
         if (!tab) throw new Error('Open the game before running the valuable seller.');
+        if (collect && !stop) {
+            const saved = await chrome.storage.local.get('valuableCollectionProgress');
+            const last = saved.valuableCollectionProgress?._lastRun?.startedAt;
+            if (!await confirmValuableAction({ title: 'Collect & sell valuables?',
+                message: 'Search available servers, collect valuables and sell to reachable buyers.',
+                warning: 'Searches start or shorten maintenance timers.', confirmLabel: 'Collect & sell', lastRunAt: last })) return;
+        }
         if (!stop) {
             valuableSearchRunning = !collect;
             valuableSellerRunning = collect;
@@ -253,7 +264,7 @@ async function startOrStop(collect) {
         }
         addValuableLog(error.message, 'error');
     }
-    finally { sending = false; updateValuableButtons(); }
+    finally { sending = false; updateValuableButtons(); if (collect) valuableSellerBtn.focus(); }
 }
 valuableSearchBtn.addEventListener('click', () => startOrStop(false));
 valuableSellerBtn.addEventListener('click', () => startOrStop(true));
@@ -318,6 +329,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
         renderValuableMaintenance(changes.valuableMaintenanceData.newValue);
     }
     if (changes.valuableRunProgress) { valuableRunProgress = changes.valuableRunProgress.newValue; renderRunProgress(); }
+    if (changes.forceMaintenanceRunning) { maintenanceRunning = !!changes.forceMaintenanceRunning.newValue; updateValuableButtons(); }
+    if (changes.valuableDailyRunning) { dailyRunning = !!changes.valuableDailyRunning.newValue; updateValuableButtons(); }
     if (changes.valuableSearchRunning) {
         valuableSearchRunning = !!changes.valuableSearchRunning.newValue;
         updateValuableButtons();
@@ -333,8 +346,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 // Restore state on popup open
-chrome.storage.local.get(['valuableDebugLogs', 'valuableSearchRunning', 'valuableSellerRunning', 'valuableRunProgress'], (data) => {
+chrome.storage.local.get(['valuableDebugLogs', 'valuableSearchRunning', 'valuableSellerRunning', 'valuableRunProgress', 'forceMaintenanceRunning', 'valuableDailyRunning'], (data) => {
+    maintenanceRunning = !!data.forceMaintenanceRunning; dailyRunning = !!data.valuableDailyRunning;
     valuableRunProgress = data.valuableRunProgress;
+    updateValuableButtons();
     if (data.valuableDebugLogs) {
         valuableDebugLogs = data.valuableDebugLogs;
         renderValuableDebugLogs();

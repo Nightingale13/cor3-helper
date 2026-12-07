@@ -313,6 +313,13 @@ export function setupWsRelay() {
                             const maxCost = settings.autoSendMerc.maxMercCost ?? 15000;
                             available = available.filter(m => (configs[m.id].totalCost || 0) <= maxCost);
                         }
+                        console.log('[COR3 Helper] Auto-send selection:', {
+                            homeAvailable: coreMercs.filter(m => m.status === 'AVAILABLE').length,
+                            homeWithQuotes: coreMercs.filter(m => m.status === 'AVAILABLE' && configs[m.id]).length,
+                            usolUnavailable, ignoreElite,
+                            costLimit: settings.autoSendMerc.applyMercCostLimiter ? settings.autoSendMerc.maxMercCost ?? 15000 : null,
+                            eligible: available.length
+                        });
                         if (available.length > 0) {
                             available.sort((a, b) => {
                                 if (usolFirst) {

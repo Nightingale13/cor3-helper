@@ -15,16 +15,16 @@ const COR3_ERRORS_MAX = 200;
  */
 async function cor3LogError(source, error, context) {
     try {
-        const entry = {
+        const entry = globalThis.COR3LogPrivacy?.sanitizeLog({
             timestamp: new Date().toISOString(),
             source: source,
             message: error instanceof Error ? error.message : String(error),
             stack: error instanceof Error ? error.stack : undefined,
             context: context || undefined
-        };
+        }) || { timestamp: new Date().toISOString(), source, message: '[Error details omitted: privacy filter unavailable]' };
 
         const data = await chrome.storage.local.get(COR3_ERRORS_KEY);
-        const errors = data[COR3_ERRORS_KEY] || [];
+        const errors = globalThis.COR3LogPrivacy?.sanitizeLog(data[COR3_ERRORS_KEY] || []) || [];
         errors.push(entry);
 
         // Trim oldest entries if over max

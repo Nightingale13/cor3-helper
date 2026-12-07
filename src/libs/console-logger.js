@@ -64,6 +64,7 @@
         try {
             var values = Array.from(args);
             learnNames(values);
+            values = globalThis.COR3LogPrivacy?.sanitizeLog(values) || ['[Log omitted: privacy filter unavailable]'];
             var text = values.filter(value => typeof value === 'string').join(' ');
             var fallback = /software/i.test(text) ? 'Unknown software' : /hardware/i.test(text) ? 'Unknown hardware'
                 : /server/i.test(text) ? 'Unknown server' : /mercenary/i.test(text) ? 'Unknown mercenary' : 'Unnamed item';
@@ -175,7 +176,9 @@
                 parts.push('[unserializable]');
             }
         }
-        return parts.join(' ');
+        var text = parts.join(' ');
+        if (isMainWorld && !/\bCOR3\b/i.test(text)) return '[External page log omitted]';
+        return globalThis.COR3LogPrivacy?.sanitizeLogText(text) || '[Log omitted: privacy filter unavailable]';
     }
 
     // ─── MAIN WORLD MODE ───
@@ -242,7 +245,7 @@
             chrome.storage.local.get(STORAGE_KEY, function (data) {
                 try {
                     var existing = data[STORAGE_KEY] || [];
-                    existing = existing.concat(batch);
+                    existing = globalThis.COR3LogPrivacy?.sanitizeLog(existing.concat(batch)) || batch;
                     // Purge old
                     var now = Date.now();
                     if (now - _lastPurge > PURGE_INTERVAL) {

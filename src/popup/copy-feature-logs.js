@@ -1,5 +1,6 @@
 import { getCor3Tab } from './utils.js';
 import { BUILD_ID } from '../shared/build-info.js';
+import { sanitizeLogExport } from '../shared/log-privacy.js';
 
 const features = {
     jobs: { category: 'auto-jobs', storageKey: 'autoJobsDebugLogs', payloadKey: 'autoJobSolverLogs', name: 'Auto Jobs' },
@@ -68,7 +69,7 @@ export async function collectFeatureLogs(feature) {
         }
     } catch { /* Cached feature logs are still useful when the game tab is closed. */ }
     finally { clearTimeout(timer); }
-    const local = await chrome.storage.local.get([config.storageKey, 'marketReachabilityDiagnostics', ...(feature === 'valuables' ? ['maintenanceDiagnostics', 'valuableCollectionProgress'] : [])]);
+    const local = await chrome.storage.local.get([config.storageKey, 'marketReachabilityDiagnostics', ...(feature === 'valuables' ? ['maintenanceDiagnostics', 'valuableCollectionProgress', 'dailyValuableState', 'dailyValuableHistory', 'forceMaintenanceProgress'] : [])]);
     const normalize = rows => (Array.isArray(rows) ? rows : []).filter(row => row && (!row.category || row.category === config.category))
         .map(row => ({ timestamp: String(row.timestamp || row.time || ''), level: row.level || 'info', message: String(row.message ?? row.msg ?? '') }));
     const recorded = normalize(history.logs), cached = normalize(local[config.storageKey]);
@@ -87,6 +88,9 @@ export async function collectFeatureLogs(feature) {
     if (feature === 'valuables') {
         payload.maintenanceDiagnostics = local.maintenanceDiagnostics || null;
         payload.valuableCollectionProgress = local.valuableCollectionProgress || null;
+        payload.dailyValuableState = local.dailyValuableState || null;
+        payload.dailyValuableHistory = local.dailyValuableHistory || [];
+        payload.forceMaintenanceProgress = local.forceMaintenanceProgress || null;
     }
     const maxBytes = (feature === 'valuables' ? 2 : 1) * 1024 * 1024;
     while (JSON.stringify(payload, null, 2).length > maxBytes && logs.length > 1) {
@@ -101,7 +105,7 @@ export async function collectFeatureLogs(feature) {
     if (JSON.stringify(payload, null, 2).length > maxBytes && payload.valuableCollectionProgress) {
         payload.valuableCollectionProgress = null; payload.truncated = true;
     }
-    return payload;
+    return sanitizeLogExport(payload);
 }
 
 export function bindFeatureLogCopy(button, feature) {

@@ -1,6 +1,7 @@
 // devtools-panel.js — CORE Helper DevTools panel logic (modularized entry point)
 
 import { PAGE_SIZE } from '../shared/devtools-constants.js';
+import { sanitizeLog, sanitizeLogExport } from '../shared/log-privacy.js';
 import { formatTime, formatSize, escapeHtml, safeSetHtml, parseEvent, parseMsgData, extractAction, resolveServer, tryPrettyPrint } from '../shared/devtools-msg-utils.js';
 import { buildTreeView } from '../shared/devtools-tree-view.js';
 import { initDetailSearch, resetDetailSearch, performDetailSearch, nextDetailMatch } from '../shared/devtools-detail-search.js';
@@ -118,6 +119,7 @@ async function pullLiveMessages() {
 
 // --- Filtering ---
 function applyFilters() {
+    allMessages = sanitizeLog(allMessages);
     const search = searchInput.value.toLowerCase().trim();
     const showSent = filterSent.checked;
     const showReceived = filterReceived.checked;
@@ -360,7 +362,7 @@ function getPreviewText(msgData, raw) {
 
 function exportAsJson() {
     if (isLogCategory()) {
-        const data = filteredMessages.map(m => ({
+        const data = sanitizeLogExport(filteredMessages).map(m => ({
             timestamp: m.timestamp,
             level: m.level || 'info',
             category: m.category || currentCategory,
@@ -368,7 +370,7 @@ function exportAsJson() {
         }));
         downloadFile('cor3-' + currentCategory + '-export.json', JSON.stringify(data, null, 2), 'application/json');
     } else {
-        const data = filteredMessages.map(m => {
+        const data = sanitizeLogExport(filteredMessages).map(m => {
             const parsed = parseEvent(m.message);
             const msgData = parseMsgData(m.message);
             return {
@@ -390,7 +392,7 @@ function exportAsMd() {
     if (isLogCategory()) {
         let md = '| Time | Level | Message |\n';
         md += '|------|-------|---------|\n';
-        for (const m of filteredMessages) {
+        for (const m of sanitizeLogExport(filteredMessages)) {
             const msg = (m.message || '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
             md += `| ${formatTime(m.timestamp)} | ${(m.level || 'info').toUpperCase()} | ${msg} |\n`;
         }
@@ -398,7 +400,7 @@ function exportAsMd() {
     } else {
         let md = '| Dir | Time | Event | Action | Server | Preview | Size |\n';
         md += '|-----|------|-------|--------|--------|---------|------|\n';
-        for (const m of filteredMessages) {
+        for (const m of sanitizeLogExport(filteredMessages)) {
             const parsed = parseEvent(m.message);
             const msgData = parseMsgData(m.message);
             const action = msgData ? extractAction(msgData) : '\u2014';
